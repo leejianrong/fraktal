@@ -77,7 +77,7 @@ Next, in order: the pilot cycles FRK-149 (Manila-Quezon, remainder: road surface
 centre) and FRK-148 (Khartoum: contrast and vegetation); then FRK-115 (facades and street furniture) once they show what is most
 missing; then the other eight cities (FRK-151).
 
-Parked until Jian says go: live agent simulation (FRK-184), zebra crossings (185), pavement as a dataset toggle (186), the SAR
+Parked until Jian says go: live agent simulation (FRK-184), zebra crossings (185), the SAR
 epic (FRK-179 to 182), HDRIs, the Infinigen install, FRK-176 (owned street photos), FRK-117 (benchmark rebuild), FRK-45 (3D
 benchmark) and any GPU training. Ask before starting any of them.
 
@@ -129,6 +129,8 @@ Moving cars and people: with `--car-meshes` (the default in `city_strips.py`) th
 box-car fallback are built from boxes that may be tapered, sloped or offset (`CAR_PARTS`, `PERSON_PARTS` in `blender_scene.py`). Each
 person gets a look from their index (`person_look`: height, build, skin, shirt, trousers), with no random state. Parked cars and
 jeepneys come from `propgen.py`, not from here.
+
+Pavement is a render option (FRK-186): `--pavement-share` (share of roads, decided per road from the seed) and `--pavement-width-m` (0 for none) on `render3d` and `render3d-batch`, recorded in `scene.json` (`markings`) and `render.json`. Default is the city's style on every road, so existing renders are unchanged; only cities with a `markings.STYLES` entry have pavement to toggle.
 
 Poles stand clear of every road, not only the one they line (`POLE_ROAD_CLEARANCE_M`), and Manila-Quezon and Khartoum now have a pavement strip (1.8 m, 1.5 m) so the people of the Godot replay have somewhere to walk. This changes the Blender renders of those two cities slightly (a raised strip beside the kerb).
 

@@ -346,6 +346,8 @@ def export_scene(
     wall_share: float | None = None,
     wall_textures: bool = True,
     height_profile: str = "auto",
+    pavement_share: float = 1.0,
+    pavement_width_m: float | None = None,
 ) -> dict[str, Any]:
     """Write the tile around ``center_lonlat`` and return the scene description.
 
@@ -543,6 +545,8 @@ def export_scene(
         camera.obstacles(buildings, [g for c in walls for g in c["segments"]]),
         biome,
         seed,
+        pavement_share,
+        pavement_width_m,
     )
     packed_marks = markings.pack(surface_parts)
     for key in ("vertices", "faces", "face_material", "face_owner"):
@@ -584,7 +588,12 @@ def export_scene(
         "walls": walls,
         "wall_materials": packed_walls["materials"],
         "wall_textures": compounds.textures() if wall_textures else None,
-        "markings": {"parts": len(surface_parts), "materials": packed_marks["materials"]},
+        "markings": {
+            "parts": len(surface_parts),
+            "materials": packed_marks["materials"],
+            "pavement_share": pavement_share,
+            "pavement_width_m": pavement_width_m,
+        },
         "cables": {"wires": len(wires), "materials": packed_cables["materials"]},
     }
     if terrain:

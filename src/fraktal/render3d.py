@@ -267,6 +267,8 @@ def render(
     prop_density: float = 60.0,
     wall_share: float | None = None,
     wall_textures: bool = True,
+    pavement_share: float = 1.0,
+    pavement_width_m: float | None = None,
     waypoints: list[tuple[float, float]] | None = None,
     make_video: bool = False,
     with_depth: bool = False,
@@ -290,6 +292,7 @@ def render(
         world_dir, out_dir / "scene", center_lonlat, size_m, gsd_m, sun, seed,
         height_profile=height_profile, vehicle_density=0.0 if traffic else 1.0,
         prop_density=prop_density, wall_share=wall_share, wall_textures=wall_textures,
+        pavement_share=pavement_share, pavement_width_m=pavement_width_m,
     )  # fmt: skip
     poses: list[cameras.Pose] = []
     moving: agents.Tracks | None = None
@@ -504,6 +507,8 @@ def render(
         "height_profile": height_profile,
         "prop_density": prop_density,
         "wall_share": wall_share,
+        "pavement_share": pavement_share,
+        "pavement_width_m": pavement_width_m,
         "wall_textures": wall_textures,
         "assets": str(assets),
         "buildings": blender.get("buildings"),
