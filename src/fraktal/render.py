@@ -22,6 +22,7 @@ from rasterio.features import rasterize
 from rasterio.transform import Affine, from_origin
 from rasterio.warp import reproject
 
+from fraktal import carparks
 from fraktal.fields import FISHPOND, OIL_PALM, PADDY, TERRACE, row_points
 from fraktal.ids import substream
 from fraktal.kernels.filters import gaussian_blur
@@ -47,6 +48,10 @@ CROP_CODES = {"green": 215, "gold": 216, "fallow": 217, "plough": 218, "stubble"
 CROP_STRIPE = 5  # a stripe's code is its crop's plus this: the alternate row of the same field
 CANAL_WATER = 225
 DRIVEWAY, POOL = 213, 214  # yard ground in planned subdivisions (FRK-190); both stay class ground
+CAR_PARK_GROUND, BAY_LINE = (
+    226,
+    227,
+)  # car park asphalt, bay lines (FRK-189)
 TERRACE_A, TERRACE_B, TERRACE_RISER = 209, 210, 211  # alternate steps, and the edge between
 BUND_WIDTH_M = 0.9
 AMBIENT = 0.35  # share of direct light that reaches a shadowed pixel
@@ -82,6 +87,8 @@ LANDCOVER_RGB: dict[int, tuple[float, float, float]] = {
     FISHPOND_WATER: (72.0, 96.0, 84.0),  # murky green pond water
     DRIVEWAY: (188.0, 184.0, 176.0),  # pale concrete
     POOL: (58.0, 170.0, 190.0),  # a lit swimming pool
+    CAR_PARK_GROUND: (82.0, 82.0, 86.0),  # asphalt, a little paler than the road
+    BAY_LINE: (214.0, 212.0, 200.0),  # worn white paint
     CROP_CODES["green"]: (92.0, 124.0, 56.0),  # young crop
     CROP_CODES["gold"]: (166.0, 140.0, 78.0),  # ripe grain
     CROP_CODES["fallow"]: (128.0, 106.0, 80.0),  # bare fallow
@@ -269,6 +276,8 @@ def _field_raster(fields: gpd.GeoDataFrame, transform: Affine, side: int, dem: A
             shapes.append((f.geometry, DRIVEWAY))
         elif f.field_type == "pool":
             shapes.append((f.geometry, POOL))
+        elif f.field_type == "car_park":
+            shapes.append((f.geometry, CAR_PARK_GROUND))
         elif f.field_type == "crop":
             shapes.append((f.geometry, CROP_CODES.get(str(f.state), CROP_CODES["fallow"])))
     if shapes:
@@ -292,6 +301,15 @@ def _field_raster(fields: gpd.GeoDataFrame, transform: Affine, side: int, dem: A
     if canals:
         water = rasterize(canals, (side, side), transform=transform, dtype="uint8")
         out = np.where(water > 0, water, out).astype("uint8")
+    bays = [
+        (line.buffer(0.12), BAY_LINE)
+        for _, f in ordered.iterrows()
+        if f.field_type == "car_park"
+        for line in carparks.layout(f.geometry, float(f.row_angle_deg)).lines
+    ]
+    if bays:
+        paint = rasterize(bays, (side, side), transform=transform, dtype="uint8", all_touched=True)
+        out = np.where(paint > 0, paint, out).astype("uint8")
     for _, f in ordered.iterrows():
         if f.field_type == TERRACE:
             inside = rasterize([(f.geometry, 1)], (side, side), transform=transform, dtype="uint8")

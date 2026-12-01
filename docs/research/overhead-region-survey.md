@@ -122,8 +122,17 @@ Highways (FRK-189, first slice): the `highways` setting adds a 28 m arterial acr
 bridges water and gets a cloverleaf (four 270 degree loops of 9 m) at its first crossing with
 another arterial; `river_plain` uses one. Rendered, it reads as an interchange. Still to do: a
 divided carriageway with a median, grade separation drawn as a bridge over the other road, ramps
-that merge instead of touching, an empty infield (houses still appear inside the loops), and car
-parks.
+that merge instead of touching, an empty infield (houses still appear inside the loops).
+
+Car parks (FRK-189, second slice): the `car_parks` setting places rectangles flush with an arterial
+(10 to 20 m wide, so not on ramps or highways) as `field` rows of type `car_park`; `carparks.layout`
+derives double rows of 2.6 x 5 m bays either side of a 6.5 m aisle from the rectangle, so the ground
+painter draws the white dividers and the Blender export parks cars on 30 to 85% of the bays from the
+same function. Cars are ordinary `vehicle` pixels (a 140 m close-up at 0.35 m has about 5,000), the
+ground stays class ground, and worlds with the setting at 0 are unchanged. `river_plain`,
+`arid_badlands` and `planned_patchwork` use it (3 to 4 lots). Still to do: an entrance apron, trees
+in islands, shopping-centre sized lots beside a large building, and a look-sheet row beside real
+Shanghai and Vegas cells (Jian's call).
 
 Crop fields and canals (FRK-136, FRK-187): `farmed_plain` tiles flat dry land with rectilinear
 blocks on one rotated grid, each a crop state (green, gold, fallow, plough, stubble) with alternate
