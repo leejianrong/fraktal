@@ -465,6 +465,8 @@ def _render3d(args: argparse.Namespace) -> Result:
             prop_density=args.prop_density,
             wall_share=args.wall_share,
             wall_textures=not args.no_wall_textures,
+            pavement_share=args.pavement_share,
+            pavement_width_m=args.pavement_width_m,
             eye_sensor=args.eye_sensor,
             leaf_cards=args.leaf_cards,
             meter=args.meter,
@@ -504,6 +506,8 @@ def _render3d_batch(args: argparse.Namespace) -> Result:
             prop_density=args.prop_density,
             wall_share=args.wall_share,
             wall_textures=not args.no_wall_textures,
+            pavement_share=args.pavement_share,
+            pavement_width_m=args.pavement_width_m,
         )
     except (OSError, ValueError) as err:
         raise CliError(ExitCode.FAILURE, "render3d_batch_failed", str(err)) from err
@@ -796,6 +800,18 @@ def _render3d_batch_args(parser: argparse.ArgumentParser) -> None:
         help="share of built parcels with a compound wall (default: the biome's)",
     )
     parser.add_argument(
+        "--pavement-share",
+        type=float,
+        default=1.0,
+        help="share of roads with a raised pavement, in cities that have one (default 1)",
+    )
+    parser.add_argument(
+        "--pavement-width-m",
+        type=float,
+        default=None,
+        help="pavement width in metres (default: the city's); 0 for none",
+    )
+    parser.add_argument(
         "--no-wall-textures",
         action="store_true",
         help="draw compound walls in flat colour, to compare with the textured ones",
@@ -919,6 +935,18 @@ def _render3d_args(parser: argparse.ArgumentParser) -> None:
         type=float,
         default=None,
         help="share of built parcels with a compound wall (default: the biome's)",
+    )
+    parser.add_argument(
+        "--pavement-share",
+        type=float,
+        default=1.0,
+        help="share of roads with a raised pavement, in cities that have one (default 1)",
+    )
+    parser.add_argument(
+        "--pavement-width-m",
+        type=float,
+        default=None,
+        help="pavement width in metres (default: the city's); 0 for none",
     )
     parser.add_argument(
         "--no-wall-textures",

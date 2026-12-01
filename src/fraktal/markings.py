@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -123,10 +123,32 @@ def _cut(quad: list[tuple[float, float]], zone: Any) -> bool:
     return bool(zone is not None and not zone.is_empty and zone.contains(Point(cx, cy)))
 
 
+def _pavement_width(
+    r: RoadLine, style: Style, seed: int | None, share: float, width_m: float | None
+) -> float:
+    """The pavement width beside ``r``: the style's (or ``width_m``) on a ``share`` of roads."""
+    width = style.pavement_m if width_m is None else width_m
+    if width <= 0 or share >= 1.0:
+        return max(width, 0.0)
+    if share <= 0:
+        return 0.0
+    x, y = r.xy[0]
+    rng = substream(0 if seed is None else seed, f"markings:pavement:{x:.1f}:{y:.1f}")
+    return width if float(rng.uniform()) < share else 0.0
+
+
 def build(
-    roads: Sequence[RoadLine], hazards: Any, biome: str, seed: int | None = None
+    roads: Sequence[RoadLine],
+    hazards: Any,
+    biome: str,
+    seed: int | None = None,
+    pavement_share: float = 1.0,
+    pavement_m: float | None = None,
 ) -> list[Part]:
     """Marks and raised edges for ``roads`` in a biome with a ``STYLES`` entry, else none.
+
+    ``pavement_share`` is the share of roads that get a raised pavement (decided per road from
+    the seed) and ``pavement_m`` overrides its width; by default every road has the style's.
 
     ``hazards`` is a shapely geometry (building footprints, walls) that raised edges keep out of.
     With a ``seed`` the road also gets wear (patches, cracks, stains, manholes, tyre tracks),
@@ -159,6 +181,9 @@ def build(
         keep_out = unary_union([g for g in (others, hazards) if g is not None and not g.is_empty])
         shapely.prepare(keep_out)
         half = r.width_m / 2.0
+        kerbside = replace(
+            style, pavement_m=_pavement_width(r, style, seed, pavement_share, pavement_m)
+        )
         if style.centre == "dashed":
             offsets, material = [0.0], "line-white"
             if r.road_class == "arterial" and r.width_m >= LANE_LINES_FROM_M:
@@ -179,8 +204,8 @@ def build(
                     s += STEP_M
         for side in (-1.0, 1.0):
             reach = [(half, half + KERB_M, "kerb")] if style.kerb else []
-            if style.pavement_m > 0:
-                reach.append((half + KERB_M, half + KERB_M + style.pavement_m, "pavement"))
+            if kerbside.pavement_m > 0:
+                reach.append((half + KERB_M, half + KERB_M + kerbside.pavement_m, "pavement"))
             for a, b, material in reach:
                 s = 0.0
                 while s + STEP_M <= ln.length:
@@ -189,7 +214,7 @@ def build(
                         parts.append((q, 0.0, KERB_HEIGHT_M, material))
                     s += STEP_M
         if seed is not None:
-            parts += _wear(ln, r, style, keep_out, junction_zone, seed, i)
+            parts += _wear(ln, r, kerbside, keep_out, junction_zone, seed, i)
     if style.zebra:
         parts += _zebras(paved, lines, carriage)
     return parts
