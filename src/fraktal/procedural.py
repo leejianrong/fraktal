@@ -23,6 +23,7 @@ from rasterio.enums import Resampling
 from rasterio.transform import from_origin
 
 from fraktal import settlement, world
+from fraktal.carparks import CarParkConfig, build_car_parks
 from fraktal.coast import UNBUILDABLE, CoastConfig, box_any, paint_coast, shape_coast
 from fraktal.fields import FieldConfig, access_tracks, build_fields, level_paddies
 from fraktal.highways import HighwayConfig, add_highways
@@ -87,6 +88,7 @@ class ProceduralConfig:
     terrain: TerrainConfig = field(default_factory=TerrainConfig)
     water: WaterConfig = field(default_factory=WaterConfig)
     highways: HighwayConfig = field(default_factory=HighwayConfig)
+    car_parks: CarParkConfig = field(default_factory=CarParkConfig)
 
 
 def _sha256(path: Path) -> str:
@@ -195,6 +197,12 @@ def generate_world(
         yards = build_yards(parcels, buildings, roads, seed, config.subdivision, crs)
         if yards is not None:
             fields = yards if fields is None else pd.concat([fields, yards], ignore_index=True)
+    if config.car_parks.count > 0:
+        lots = build_car_parks(
+            roads, land, transform, crs, seed, config.car_parks, [buildings, fields]
+        )
+        if lots is not None:
+            fields = lots if fields is None else pd.concat([fields, lots], ignore_index=True)
     if fields is not None:
         dem = level_paddies(dem, transform, fields)
         roads = with_tracks(roads, access_tracks(fields, config.fields.track_width_m), config)
@@ -258,7 +266,16 @@ def _jsonable(config: ProceduralConfig) -> dict[str, Any]:
         del out["biome"]  # keeps the ids of worlds made before biomes existed
     default: dict[str, Any] = json.loads(json.dumps(dataclasses.asdict(ProceduralConfig())))
     # sections added later: omitted at default
-    for section in ("fields", "coast", "industrial", "subdivision", "terrain", "water", "highways"):
+    for section in (
+        "fields",
+        "coast",
+        "industrial",
+        "subdivision",
+        "terrain",
+        "water",
+        "highways",
+        "car_parks",
+    ):
         if out[section] == default[section]:
             del out[section]
     del out["roads"]["drive_side"]  # traffic only: it does not change the world, so not its id

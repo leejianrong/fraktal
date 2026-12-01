@@ -33,6 +33,7 @@ from fraktal import (
     trees3d,
 )
 from fraktal import heights as heights_mod
+from fraktal.carparks import CAR_PARK, parked_cars
 from fraktal.coast import TIDAL_FLAT
 from fraktal.fields import PADDY
 from fraktal.ground_soil import (
@@ -183,6 +184,22 @@ def _vehicles(
                 float(palette.index(tuple(colour))),
             ]
         )
+    return out
+
+
+def _car_park_cars(
+    fields: Any, west: float, south: float, size_m: float, seed: int
+) -> list[list[float]]:
+    """Cars parked on the marked bays of every car park, in tile metres (FRK-189)."""
+    out: list[list[float]] = []
+    lots = fields[fields["field_type"] == CAR_PARK].sort_values("id")
+    for row in lots.itertuples():
+        for x, y, heading, colour in parked_cars(
+            row.geometry, float(row.row_angle_deg), seed, str(row.id), len(CAR_COLOURS)
+        ):
+            tx, ty = x - west, y - south
+            if 0.0 <= tx <= size_m and 0.0 <= ty <= size_m:
+                out.append([round(tx, 2), round(ty, 2), round(heading, 4), float(colour)])
     return out
 
 
@@ -357,6 +374,7 @@ def export_scene(
         surface = np.where(road > 0, road, landcover).astype("uint8")
     fields = read_fields(world_dir)
     field_palms = None
+    lot_cars: list[list[float]] = []
     dem_file = world_dir / "dem.tif"
     dem = _warp(dem_file, transform, epsg, side, Resampling.bilinear) if dem_file.exists() else None
     if fields is not None and len(fields):
@@ -368,6 +386,7 @@ def export_scene(
             painted[road > 0] = 0
         surface = np.where(painted > 0, painted, surface).astype("uint8")
         field_palms = _field_trees(local_fields, transform, side, seed)
+        lot_cars = _car_park_cars(local_fields, west, south, side * gsd_m, seed)
     rough = np.full((side, side), ROUGH_LAND, dtype="float32")
     rough[np.isin(surface, WET_CODES)] = ROUGH_WATER
     rough[surface == TIDAL_FLAT] = ROUGH_MUD
@@ -424,6 +443,8 @@ def export_scene(
             if 0 <= x <= side * gsd_m and 0 <= y <= side * gsd_m:
                 trees.append([x, y, round(radius * gsd_m, 2), round(float(height), 2), "palm"])
     vehicles = _vehicles(surface, road, mask, gsd_m, side, vehicle_density, seed)
+    if vehicle_density > 0:
+        vehicles += lot_cars
     poles = _poles(roads, mask, west, south, gsd_m, side, biome)
     props = props_scene.sample(
         surface,
