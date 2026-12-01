@@ -7,6 +7,8 @@ a tile (centre, side, pixel size), a sun, and a seed. Out, in ``out_dir``:
   building meshes ``mesh_*.npy`` (``fraktal.building_grammar``) naming materials in ``assets/``.
   The same world, tile, sun and seed give byte-identical files, which is how determinism is
   defined for the 3D path (ADR-0010 decision 7): seeded scene equality, not pixel equality.
+  ``roads.json`` (FRK-95) carries the tile's road centrelines, widths, classes, bridge flags and
+  the drive side for an engine; Blender and ``scene_sha256`` do not read it.
 - ``image.png``: the Blender render, 8-bit RGB, north up, no tone curve.
 - ``tile.tif``: the same pixels georeferenced in the tile's UTM zone.
 - For a camera sequence (``trajectory``): ``scene/camera.json`` (the poses, part of the scene hash)

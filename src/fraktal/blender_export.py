@@ -48,7 +48,7 @@ from fraktal.kernels.noise import lattice_shape, value_noise
 from fraktal.kernels.paddy import paddy_tone
 from fraktal.landcover_gen import BARE, GRASS, SHRUB, WATER
 from fraktal.objects import CAR_COLOURS, place
-from fraktal.procedural import read_buildings, read_fields, read_parcels, read_roads
+from fraktal.procedural import MANIFEST, read_buildings, read_fields, read_parcels, read_roads
 from fraktal.render import (
     CANAL_WATER,
     DEFAULT_HEIGHT_M,
@@ -568,6 +568,10 @@ def export_scene(
     }
     if terrain:
         scene["terrain"] = terrain
+    drive_side = str(json.loads((world_dir / MANIFEST).read_text()).get("drive_side", "right"))
+    (out_dir / "roads.json").write_text(
+        json.dumps(road_data(roads, west, south, side * gsd_m, drive_side)) + "\n"
+    )
     (out_dir / "scene.json").write_text(json.dumps(scene) + "\n")
     return scene
 
@@ -584,6 +588,35 @@ def _marking_roads(roads: Any, west: float, south: float, size_m: float) -> list
                 xy = [(x - west, y - south) for x, y in g.coords]
                 out.append(markings.RoadLine(xy, float(row.width_m), str(row.road_class)))
     return out
+
+
+def road_data(
+    roads: Any, west: float, south: float, size_m: float, drive_side: str
+) -> dict[str, Any]:
+    """Every road inside the tile and a margin as data for an engine (FRK-95): tile metres.
+
+    One entry per clipped piece, by road id: centreline, carriageway width, class, whether it
+    bridges, and the world's drive side. Nothing in the Blender render reads this file.
+    """
+    m = MARK_MARGIN_M
+    window = _box(west - m, south - m, west + size_m + m, south + size_m + m)
+    out: list[dict[str, Any]] = []
+    for row in roads.sort_values("id").itertuples():
+        clipped = row.geometry.intersection(window)
+        for g in getattr(clipped, "geoms", [clipped]):
+            if g.geom_type == "LineString" and g.length > 1.0:
+                out.append(
+                    {
+                        "id": str(row.id),
+                        "class": str(row.road_class),
+                        "width_m": float(row.width_m),
+                        "bridge": bool(getattr(row, "bridge", 0.0) > 0),
+                        "centreline": [
+                            [round(x - west, 2), round(y - south, 2)] for x, y in g.coords
+                        ],
+                    }
+                )
+    return {"schema": 1, "drive_side": drive_side, "roads": out}
 
 
 def _yard_sites(parcels: Any, buildings: Any, west: float, south: float) -> list[dict[str, Any]]:
@@ -613,4 +646,4 @@ def _box(x0: float, y0: float, x1: float, y1: float) -> Any:
     return box(x0, y0, x1, y1)
 
 
-__all__ = ["SCHEMA", "export_scene"]
+__all__ = ["SCHEMA", "export_scene", "road_data"]
