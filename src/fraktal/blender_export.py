@@ -520,6 +520,7 @@ def export_scene(
                 seed,
                 roof_mix=building_grammar.tin_mix(biome),
                 street=None if b["street"] is None else (b["street"][0], b["street"][1]),
+                shop_row=building_grammar.SHOP_ROW_SHARE.get(biome, 0.0),
             )
             b["typology"] = built.typology
             meshes.append(built)

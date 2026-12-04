@@ -312,3 +312,39 @@ def test_a_building_with_a_street_keeps_its_door_off_the_side_wall() -> None:
     doors = [f for f, m in zip(mesh.faces, mesh.materials, strict=True) if m == "door"]
     assert doors
     assert all(verts[list(f), 1].max() < 0.5 for f in doors)  # the door is on the y = 0 wall
+
+
+def test_a_shop_row_fills_the_street_wall_with_several_bays() -> None:
+    pts = np.asarray(_block_ring(24.0, 10.0)[:-1], dtype="float64")
+    rows = [grammar.plan_shop_row(pts, 5, i, 3.5, share=0.85) for i in _ids(200)]
+    assert rows == [grammar.plan_shop_row(pts, 5, i, 3.5, share=0.85) for i in _ids(200)]
+    made = [r for r in rows if r]
+    assert 0.7 < len(made) / 200 < 0.95
+    assert max(len(r) for r in made) >= 3
+    for row in made:
+        spans = sorted((lo, hi) for _, lo, hi, _, _ in row)
+        assert spans[0][0] >= grammar.ROW_MARGIN_M and spans[-1][1] <= 24.0 - grammar.ROW_MARGIN_M
+        assert all(a[1] <= b[0] for a, b in zip(spans, spans[1:], strict=False))  # no overlap
+        assert {fascia for *_, fascia, _ in row} <= set(grammar.FASCIA_ROW)
+    assert grammar.plan_shop_row(pts, 5, "x", 3.5, share=0.0) == []  # off by default
+    assert grammar.plan_shop_row(pts, 5, "x", 2.5, share=1.0) == []  # a low storey
+
+
+def test_a_shop_row_building_has_many_signs_and_blade_boards_and_default_is_unchanged() -> None:
+    ring = _block_ring(24.0, 10.0)
+    pts = np.asarray(ring[:-1], dtype="float64")
+    row_id = next(
+        i for i in _ids(200) if len(grammar.plan_shop_row(pts, 5, i, 3.5, share=1.0)) >= 3
+    )
+    single = grammar.build(row_id, ring, 10.0, None, 5)
+    row = grammar.build(row_id, ring, 10.0, None, 5, shop_row=1.0)
+    signs = lambda m: sum(1 for x in m.materials if x in grammar.FASCIA_ROW)  # noqa: E731
+    assert signs(row) >= 6 and signs(row) > signs(single)
+    assert grammar.build(row_id, ring, 10.0, None, 5, shop_row=1.0).faces == row.faces
+    assert single.faces == grammar.build(row_id, ring, 10.0, None, 5, shop_row=0.0).faces
+    assert "window-glass" in row.materials  # the upper floors keep their windows
+
+
+def test_the_new_sign_colours_are_in_the_material_list() -> None:
+    for name in ("fascia-white", "fascia-orange"):
+        assert name in grammar.MATERIALS

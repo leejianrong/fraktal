@@ -71,8 +71,9 @@ FLAT_ROOFS = ("roof-flat-concrete", "roof-flat-pale", "roof-flat-terracotta", "r
 OPENINGS = ("window-glass", "door")
 CLUTTER = ("tank",)
 FASCIA = ("fascia-red", "fascia-blue", "fascia-green", "fascia-yellow")  # shop signs and awnings
+FASCIA_ROW = (*FASCIA, "fascia-white", "fascia-orange")  # a shop row has more signs to choose from
 SHUTTERS = ("shutter-green", "shutter-brown")  # window shutters, painted wood
-DETAIL = ("wall-plinth", "window-frame", "balcony", "roller-door", *FASCIA, *SHUTTERS)
+DETAIL = ("wall-plinth", "window-frame", "balcony", "roller-door", *FASCIA_ROW, *SHUTTERS)
 MATERIALS = (
     *WALLS,
     *GENERATED_WALLS,
@@ -105,6 +106,12 @@ SHOP_WIDTH_M = (4.5, 7.5)
 SHOP_SHUTTER_M, SHOP_DOOR_M = (2.4, 2.45), 1.0  # shutter width, height; the side door's width
 FASCIA_Z_M = (2.7, 3.25)  # the sign band, above the shutter
 AWNING_SHARE, AWNING_OUT_M, AWNING_Z_M = 0.5, 1.1, (2.6, 2.25)  # at the wall, at the outer edge
+# A shop row (Nairobi centre, FRK-150): the street wall of a mid-rise block is a run of shops, each
+# with its own sign, and many with a blade sign standing out from the wall.
+SHOP_ROW_SHARE = {"nairobi_centre": 0.85}  # of flat-roofed buildings with a long street wall
+ROW_MARGIN_M, ROW_BAY_M, ROW_MAX_BAYS = 0.8, (3.6, 6.2), 6
+ROW_MIN_STOREY_M = 2.8  # a sign may overlap the first-floor windows, as real ones do
+BLADE_SHARE, BLADE_OUT_M, BLADE_Z_M, BLADE_W_M = 0.5, 0.9, (3.5, 4.7), 0.08
 SHUTTER_SHARE = 0.22  # of blocks whose windows have painted shutters either side
 SHUTTER_W_M = 0.32
 ROLLER_DOOR_M = (4.0, 4.4)  # width, height of a hall's roller door
@@ -240,6 +247,39 @@ def plan_shop(
     return edge, lo, lo + width, fascia, float(rng.uniform()) < AWNING_SHARE
 
 
+def plan_shop_row(
+    pts: Any,
+    seed: int,
+    building_id: str,
+    storey: float,
+    street: tuple[float, float] | None = None,
+    share: float = 0.0,
+) -> list[tuple[int, float, float, str, bool]]:
+    """Shops side by side along the street wall: a list of ``plan_shop`` plans, empty for none.
+
+    Its own random stream (``shoprow:<id>``). Bays run from one margin to the other, each with its
+    own sign colour and, half the time, an awning.
+    """
+    edges = np.roll(pts, -1, axis=0) - pts
+    edge = front_edge(pts, street)
+    length = float(np.hypot(*edges[edge]))
+    if share <= 0.0 or length < SHOP_MIN_EDGE_M or storey < ROW_MIN_STOREY_M:
+        return []
+    rng = substream(seed, f"shoprow:{building_id}")
+    if float(rng.uniform()) >= share:
+        return []
+    plans: list[tuple[int, float, float, str, bool]] = []
+    cursor = ROW_MARGIN_M
+    while len(plans) < ROW_MAX_BAYS:
+        width = float(rng.uniform(*ROW_BAY_M))
+        if cursor + width > length - ROW_MARGIN_M:
+            break
+        fascia = FASCIA_ROW[int(rng.integers(0, len(FASCIA_ROW)))]
+        plans.append((edge, cursor, cursor + width, fascia, float(rng.uniform()) < AWNING_SHARE))
+        cursor += width + float(rng.uniform(0.0, 0.4))
+    return plans
+
+
 def _shopfront(mesh: Mesh, pts: Any, plan: tuple[int, float, float, str, bool]) -> None:
     """A roller shutter, a side door, a fascia sign and (half the time) an awning on one wall."""
     edge, lo, hi, fascia, awning = plan
@@ -263,6 +303,21 @@ def _shopfront(mesh: Mesh, pts: Any, plan: tuple[int, float, float, str, bool]) 
         za, zb = AWNING_Z_M
         mesh.add([(*near, za), (*near2, za), (*far2, zb), (*far, zb)], fascia)
         mesh.add([(*far, zb), (*far2, zb), (*near2, za), (*near, za)], fascia)  # seen from below
+
+
+def _blade_sign(mesh: Mesh, pts: Any, plan: tuple[int, float, float, str, bool], rng: Any) -> None:
+    """A board standing out from the wall above a shop, seen face on by a camera down the street."""
+    edge, lo, hi, fascia, _ = plan
+    a = pts[edge]
+    d = pts[(edge + 1) % len(pts)] - a
+    direction = d / max(float(np.hypot(*d)), 1e-9)
+    outward = np.array([direction[1], -direction[0]])
+    s = lo + 0.25 if float(rng.uniform()) < 0.5 else hi - 0.25 - BLADE_W_M
+    z0, z1 = BLADE_Z_M
+    p0 = a + direction * s + outward * 0.1
+    p1 = a + direction * (s + BLADE_W_M) + outward * (0.1 + BLADE_OUT_M)
+    mesh.add(_quad(p0, p1, z0, z1), fascia)
+    mesh.add(_quad(p1, p0, z0, z1), fascia)
 
 
 def _shutter_pair(mesh: Mesh, a: Any, b: Any, direction: Any, outward: Any, z0: float,
@@ -452,11 +507,13 @@ def build(
     seed: int,
     roof_mix: Sequence[float] | None = None,
     street: tuple[float, float] | None = None,
+    shop_row: float = 0.0,
 ) -> Mesh:
     """The mesh of one building, in the ring's own (tile) coordinates, ground at z = 0.
 
     ``street`` is the nearest point on the road, in the same coordinates: the door and any shopfront
-    go on the wall that faces it. Without it they go on the longest wall."""
+    go on the wall that faces it. Without it they go on the longest wall. ``shop_row`` is the share
+    of flat-roofed buildings whose street wall is a row of shops (0 keeps the single shopfront)."""
     pts = np.asarray(ring, dtype="float64")
     if len(pts) > 1 and np.allclose(pts[0], pts[-1]):
         pts = pts[:-1]
@@ -529,16 +586,21 @@ def build(
 
     facade = substream(seed, f"facade:{building_id}")  # its own stream: the openings stay put
     balconies = facade if floors >= 3 and facade.uniform() < BALCONY_SHARE else None
-    shop = plan_shop(pts, seed, building_id, storey, street) if flat else None
+    row = plan_shop_row(pts, seed, building_id, storey, street, shop_row) if flat else []
+    shop = None if row else (plan_shop(pts, seed, building_id, storey, street) if flat else None)
     painted = None
     if flat and float(substream(seed, f"shutters:{building_id}").uniform()) < SHUTTER_SHARE:
         painted = SHUTTERS[int(substream(seed, f"shutters:{building_id}:colour").integers(0, 2))]
-    blocked = {shop[0]: [(shop[1] - 0.4, shop[2] + 0.4)]} if shop else None
+    plans = row or ([shop] if shop else [])
+    blocked = {plans[0][0]: [(p[1] - 0.4, p[2] + 0.4) for p in plans]} if plans else None
     _openings(mesh, pts, rng, floors, storey, door=True, balconies=balconies, blocked=blocked,
               ground_only=True, shutter=painted,
               front=front_edge(pts, street) if street is not None else None)  # fmt: skip
-    if shop:
-        _shopfront(mesh, pts, shop)
+    blades = substream(seed, f"blades:{building_id}")
+    for plan in plans:
+        _shopfront(mesh, pts, plan)
+        if row and float(blades.uniform()) < BLADE_SHARE:
+            _blade_sign(mesh, pts, plan, blades)
 
     if flat and poly.area >= 60.0:  # roof clutter, kept clear of the parapet
         room = poly.buffer(-1.8)
