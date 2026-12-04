@@ -338,7 +338,10 @@ def test_a_shop_row_building_has_many_signs_and_blade_boards_and_default_is_unch
     )
     single = grammar.build(row_id, ring, 10.0, None, 5)
     row = grammar.build(row_id, ring, 10.0, None, 5, shop_row=1.0)
-    signs = lambda m: sum(1 for x in m.materials if x in grammar.FASCIA_ROW)  # noqa: E731
+
+    def signs(m: grammar.Mesh) -> int:
+        return sum(1 for x in m.materials if x in grammar.FASCIA_ROW)
+
     assert signs(row) >= 6 and signs(row) > signs(single)
     assert grammar.build(row_id, ring, 10.0, None, 5, shop_row=1.0).faces == row.faces
     assert single.faces == grammar.build(row_id, ring, 10.0, None, 5, shop_row=0.0).faces
