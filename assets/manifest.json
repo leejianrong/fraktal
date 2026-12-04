@@ -183,6 +183,28 @@
       "verified": true
     },
     {
+      "id": "mat-fascia-orange",
+      "file": "materials/fascia-orange.json",
+      "kind": "material",
+      "source": "fraktal",
+      "licence": "owned",
+      "author": "Jian Lee",
+      "url": "https://github.com/leejianrong/fraktal",
+      "sha256": "75a45f310edfa9cbe20a8438528e80aa523ab2059751473835b24ff64e4a927a",
+      "verified": true
+    },
+    {
+      "id": "mat-fascia-white",
+      "file": "materials/fascia-white.json",
+      "kind": "material",
+      "source": "fraktal",
+      "licence": "owned",
+      "author": "Jian Lee",
+      "url": "https://github.com/leejianrong/fraktal",
+      "sha256": "168ff9d7a21e4aa4bfb94ad20aa8552a6c5cf60ac848b6ebc7f2d575673334e6",
+      "verified": true
+    },
+    {
       "id": "mat-fascia-blue",
       "file": "materials/fascia-blue.json",
       "kind": "material",
