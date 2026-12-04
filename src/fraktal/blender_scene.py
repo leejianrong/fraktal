@@ -741,9 +741,9 @@ CANOPY = [
     (0.305, 0.412, 0.198),
 ]  # fmt: skip  (lush mid-greens, 18% toward grey: crowns were the most saturated class, FRK-149)
 CANOPY_DRY = [
-    (0.27, 0.31, 0.12),
-    (0.31, 0.34, 0.15),
-    (0.24, 0.29, 0.12),
+    (0.30, 0.31, 0.14),
+    (0.34, 0.34, 0.18),
+    (0.27, 0.28, 0.14),
 ]  # fmt: skip  (dusty olive: neem and acacia in a dry city)
 CROWN_LUMP = 0.30  # radial bumpiness of a crown, so it is not a smooth ball
 
