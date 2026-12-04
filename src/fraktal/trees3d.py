@@ -111,7 +111,7 @@ STREET_TREES: dict[str, tuple[float, float, float, str]] = {
     #  species: "canopy" is lush green, "canopy_dry" a dusty olive)
     "manila_quezon": (11.0, 0.75, 5.0, "canopy"),  # rain trees and mahogany, crowns nearly touching
     "nairobi_centre": (16.0, 0.55, 4.0, "canopy"),  # jacaranda and other avenue trees
-    "khartoum_city": (22.0, 0.30, 3.2, "canopy_dry"),  # neem; the photos are 1 to 2% vegetation
+    "khartoum_city": (28.0, 0.20, 3.0, "canopy_dry"),  # neem; the photos are 1 to 2% vegetation
     "planned_suburb": (14.0, 0.7, 2.6, "canopy_dry"),  # a street tree per lot or two (FRK-188)
     "planned_cul_de_sac": (14.0, 0.7, 2.6, "canopy_dry"),
     "planned_patchwork": (14.0, 0.7, 2.6, "canopy_dry"),
