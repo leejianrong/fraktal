@@ -929,15 +929,17 @@ def build_trees(scene: dict) -> int:
             "canopy",
             "canopy_dry",
         ):  # a tall trunk under a wide, flat-topped crown of lobes
-            top = height * 0.55
-            _prism(bm, k, x, y, max(0.18, radius * 0.06), 0.0, top, bark)
-            rz = max(1.6, (height - top) * 0.55)
             rng = random.Random(k * 104729 + 7)
+            top = height * rng.uniform(0.45, 0.62)  # bare trunk share: some crowns sit high
+            _prism(bm, k, x, y, max(0.18, radius * 0.06), 0.0, top, bark)
+            rz = max(1.6, (height - top) * 0.55 * rng.uniform(0.75, 1.25))  # round or flat crown
+            reach = rng.uniform(0.7, 1.15)  # how far the lobes spread
+            lobes = rng.randint(4, 9)
             dry = species == "canopy_dry"
             mat = canopy_mat + (len(CANOPY) + k % len(CANOPY_DRY) if dry else k % len(CANOPY))
             blob(k, x, y, top + rz * 0.9, radius * 0.75, rz, mat)
-            for j in range(7):  # lobes spread the crown out sideways
-                a, d = rng.uniform(0, 2 * math.pi), radius * rng.uniform(0.35, 0.75)
+            for j in range(lobes):  # lobes spread the crown out sideways
+                a, d = rng.uniform(0, 2 * math.pi), radius * reach * rng.uniform(0.35, 0.75)
                 blob(k * 8 + j + 1, x + d * math.cos(a), y + d * math.sin(a),
                      top + rz * rng.uniform(0.55, 0.85), radius * rng.uniform(0.3, 0.5),
                      rz * 0.7, mat)  # fmt: skip
