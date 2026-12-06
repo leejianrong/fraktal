@@ -324,3 +324,27 @@ edges.
   pixel centres exactly on an edge, which the rasteriser paints and the independent check did not.
   The check now accepts a label between the strict and the edge-touching mask.
 - Scenes outside the built areas are still empty ground.
+
+## Update 2026-12-07: real-only baselines on the per-band chips (FRK-117)
+
+**What changed.** The SpaceNet chips now use one stretch range per band (`chips.stretch_range`, chips schema 2) instead of one range for all three. The old single range left the low blue band dark and gave the chips a green cast (ADR-0012 addendum). The palette was refit from the new train chips (162 sampled tiles, 5 classes, 4 roof colours) and the default tone is neutral (`render.BENCHMARK_TONE`); `KHARTOUM_TONE` stays only to reproduce old numbers.
+
+**Colour distance** (Wasserstein-1 of pixel histograms, `realism.colour_distance`, 60 train tiles against each reference set):
+
+| Reference | Old chips | New chips |
+|---|---|---|
+| Maxar Open Data (95 chips) | 0.128 | 0.047 |
+| Open Cities AI (90 chips) | 0.147 | 0.129 |
+
+Channel means (R, G, B): old chips 101, 136, 40; new chips 98, 80, 82; Maxar 95, 88, 76; Open Cities 128, 122, 104. Open Cities is a drone sensor, so it stays further away.
+
+**Real-only IoU on the new chips** (same U-Net and recipe, 3000 steps, 202 test tiles, seeds 0, 1, 2, local GPU):
+
+| Real share | Subset IoU (seeds 0, 1, 2) | Mean | Real 100% mean | Gap (points) |
+|---|---|---|---|---|
+| 1% (8 tiles) | 0.550, 0.521, 0.481 | 0.517 | 0.642 | 12.4 |
+| 10% (81 tiles) | 0.622, 0.636, 0.608 | 0.622 | 0.642 | 2.0 |
+
+**Reading it.** The per-band stretch did not move the real-only numbers: 1% was 0.515 and 100% was 0.642 before, 10% was 0.625 before. The network adapts to either stretch, so the old arm 1 and arm 2 results and the Q14 bar stay valid. The 1% regime still discriminates (gap 12.4, bar 10) and 10% still does not. The 1% subset varies by about 7 points across seeds, so differences under about 3 points between synthetic variants are noise, as before.
+
+**New baseline for the milestone run (FRK-45):** real 1% 0.517, real 100% 0.642. The synthetic arms must be rendered with the neutral tone and the refit palette so they match these chips.
