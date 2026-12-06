@@ -1,10 +1,8 @@
 """Looking at real reference chips (ADR-0012; FRK-100, FRK-101). Evaluation and looking only.
 
-The benchmark chips for SpaceNet 2 Khartoum are stretched to uint8 with one range for all three
-bands (``chips.stretch_range``). The raw blue band is far lower than green, so that keeps a strong
-green cast, and the Khartoum tone and palette were fitted to it. They stay as they are until the
-next training milestone (ADR-0012 addendum). To *look* at a SpaceNet tile, ``spacenet_view``
-stretches each band by its own range instead, which gives a natural colour image.
+The benchmark chips for SpaceNet 2 Khartoum use the same per-band stretch as ``spacenet_view``
+(``chips.stretch_range`` since FRK-117; before that one range for all three bands gave a green
+cast). ``spacenet_view`` stretches a single tile for looking.
 """
 
 from __future__ import annotations
