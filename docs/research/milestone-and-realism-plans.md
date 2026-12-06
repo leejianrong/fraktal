@@ -90,8 +90,11 @@ arm 3a at least 5 points above arm 1 and at least 90% of arm 2. Read a differenc
 **Run mechanics** (`docs/RUNPOD.md`, `runpod-jobs` skill).
 - Pod: A40 or similar, `RP_MAX_HOURLY_USD` and `RP_MAX_LIFETIME_SECS` set, dead-man's-switch on.
 - Rendering on the pod CPU in the background while the GPU trains, as `ablation.sh` does.
-  Rough budget: 3 minutes per arm x about 12 arms x 3 seeds is about 2 hours of GPU, plus rendering.
-  Estimate $5 to $15 in all. Set the cap to $25 and ask before going above it.
+  Rough budget: 3 minutes per arm x about 12 arms x 3 seeds is about 2 hours of GPU, a few dollars
+  (the 1% ablation cost about $1.10). Rendering on the pod CPU is the open part of the cost.
+  **Hard cap: $10** (Jian, 2026-12-06): `RP_MAX_HOURLY_USD` and `RP_MAX_LIFETIME_SECS` are set so the
+  pod cannot exceed it, and the arm list is cut (fewer per-biome arms, then fewer seeds) rather than
+  the cap raised. Ask before going over.
 - Progress via `fraktal-log` lines and `scripts/runpod/status.sh`; the report is printed between
   `RP_REPORT_BEGIN` and `RP_REPORT_END` so a failed relay does not lose it.
 - Teardown confirmed with `runpodctl pod list`.
@@ -109,6 +112,6 @@ variety"). Pod terminated is a done-when item.
   many from the 2.5D path, and record the split, since it is a confound.
 
 ### What I need from Jian before step 1
-1. Go on the pod spend and the cap above.
+1. ~~Pod spend~~ settled: $10 hard cap. Launch still waits on 2 and 3.
 2. Confirm Open Cities as the tropical set (or name another).
 3. Blender versus 2.5D share for the synthetic chips.
