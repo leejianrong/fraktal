@@ -122,11 +122,11 @@ CLOUD_HEIGHT_M = 900.0  # cloud base: sets how far a shadow lands from its cloud
 CLOUD_SHADOW = 0.5  # how much a cloud shadow darkens open ground
 CLOUD_GSD_M = 8.0  # clouds are drawn this coarse and smoothed up to the image resolution
 
-# Per-channel gain that matches the V1 synthetic chips' channel means to the real Khartoum chips
-# (R 133 -> 88, G 126 -> 118, B 109 -> 34). The green cast is not in the scene: it comes from the
-# benchmark chips' single stretch range for all bands (ADR-0012 addendum, `refboard.spacenet_view`).
-# Kept so the benchmark pair stays consistent until the FRK-45 milestone re-baselines.
+# Legacy gain that matched the V1 synthetic chips to the old green-cast Khartoum chips (R 133 -> 88,
+# G 126 -> 118, B 109 -> 34). The cast came from the benchmark chips' single stretch range, fixed by
+# the per-band stretch (FRK-117), so it is no longer the default. Kept to reproduce the old numbers.
 KHARTOUM_TONE: tuple[float, float, float] = (0.66, 0.94, 0.31)
+BENCHMARK_TONE: tuple[float, float, float] = (1.0, 1.0, 1.0)  # chips are colour-correct now
 
 
 @dataclass(frozen=True)

@@ -14,7 +14,7 @@ from fraktal.ablation import (
     verdict,
     wait_for_variant,
 )
-from fraktal.render import KHARTOUM_TONE, RenderConfig
+from fraktal.render import BENCHMARK_TONE, RenderConfig
 
 BASE = RenderConfig(seed=3)
 
@@ -24,7 +24,7 @@ def test_variants_add_one_component_each() -> None:
     assert (flat.variation, flat.texture, flat.noise_sigma, flat.haze) == (0, 0, 0, 0)
     assert flat.tone == (1.0, 1.0, 1.0)
     tone, _ = variant_config("v1_tone", BASE)
-    assert tone.tone == KHARTOUM_TONE and tone.variation == 0
+    assert tone.tone == BENCHMARK_TONE and tone.variation == 0
     texture, _ = variant_config("v3_texture", BASE)
     assert texture.variation == 0.15 and texture.texture == 0.7 and texture.noise_sigma == 0
     atmos, randomised = variant_config("v5_atmosphere", BASE)

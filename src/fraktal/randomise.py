@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from fraktal.ids import substream
-from fraktal.render import AMBIENT, KHARTOUM_TONE, RenderConfig
+from fraktal.render import AMBIENT, BENCHMARK_TONE, RenderConfig
 
 Range = tuple[float, float]
 
@@ -34,7 +34,7 @@ class Ranges:
     blank_prob: Range = (0.0, 0.0)
     cloud_cover: Range = (0.0, 0.0)  # share of the image under cloud (FRK-42)
     tone_jitter: Range = (0.9, 1.1)  # multiplies each channel of the base tone
-    base_tone: tuple[float, float, float] = field(default=KHARTOUM_TONE)
+    base_tone: tuple[float, float, float] = field(default=BENCHMARK_TONE)
 
 
 WIDE = Ranges(
@@ -59,7 +59,7 @@ TROPICAL = Ranges(
 )
 
 # Dry Sahelian light (FRK-120): high sun, little haze, no cloud, a near-neutral tone so tan ground
-# stays tan. The benchmark chips keep KHARTOUM_TONE through the default ``Ranges``.
+# stays tan. The benchmark chips use BENCHMARK_TONE through the default ``Ranges``.
 ARID = Ranges(
     sun_elevation_deg=(55.0, 85.0),
     haze=(0.05, 0.15),

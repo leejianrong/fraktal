@@ -17,7 +17,7 @@ from typing import Any
 from fraktal import benchmark, randomise, realism
 from fraktal.benchmark import Recipe, Subset, TileSource
 from fraktal.log import emit
-from fraktal.render import AMBIENT, KHARTOUM_TONE, RenderConfig
+from fraktal.render import AMBIENT, BENCHMARK_TONE, RenderConfig
 
 NEUTRAL: dict[str, Any] = {
     "variation": 0.0,
@@ -37,7 +37,7 @@ NEUTRAL: dict[str, Any] = {
 # Each variant adds one component to the one before it. The last draws them all per region.
 STEPS: tuple[tuple[str, dict[str, Any]], ...] = (
     ("v0_flat", {}),
-    ("v1_tone", {"tone": KHARTOUM_TONE}),
+    ("v1_tone", {"tone": BENCHMARK_TONE}),
     ("v2_reflectance", {"variation": 0.15}),
     ("v3_texture", {"texture": 0.7}),
     ("v4_sensor", {"psf_sigma_px": 0.8, "noise_sigma": 8.0}),

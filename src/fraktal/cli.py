@@ -356,7 +356,7 @@ def _palette_args(parser: argparse.ArgumentParser) -> None:
     _data_dir_arg(parser)
     parser.add_argument("--chips", type=Path, help="chips dir (default spacenet2/chips)")
     parser.add_argument(
-        "--tone", type=float, nargs=3, default=render.KHARTOUM_TONE, metavar=("R", "G", "B")
+        "--tone", type=float, nargs=3, default=render.BENCHMARK_TONE, metavar=("R", "G", "B")
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--max-tiles", type=int, default=150, help="train tiles sampled")
@@ -1146,8 +1146,8 @@ def _synth_args(parser: argparse.ArgumentParser) -> None:
         type=float,
         nargs=3,
         metavar=("R", "G", "B"),
-        default=render.KHARTOUM_TONE,
-        help="per-channel gain (default matches the real Khartoum chips)",
+        default=render.BENCHMARK_TONE,
+        help="per-channel gain (default neutral)",
     )
     parser.add_argument(
         "--variant",
