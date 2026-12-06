@@ -64,9 +64,14 @@ baseline. Do not compare new synthetic results against old baselines.
 - Synthetic: the biome pack rendered through the overhead path (Blender where affordable, the 2.5D
   path for volume), at least 20 worlds per biome so each biome has a few hundred chips at the
   benchmark GSD. All with held-out footprints excluded (no benchmark leakage, ADR-0006).
-- Real: SpaceNet 2 Khartoum chips (rebuilt in step 0) for the existing benchmark, and the Open
-  Cities set as the tropical fine-tune and test set (`data/eval/open-cities-10`). Confirm its
-  licence and that it holds enough labelled tiles before renting a pod.
+- Real: SpaceNet 2 Khartoum chips (rebuilt in step 0) for training, fine-tuning and the existing
+  test split. Open Cities AI (ODbL-1.0, 90 chips in `data/eval/open-cities-10`) is the **tropical
+  test set only**: Jian's 2026-11-04 decision is private evaluation, no training, aggregate scores
+  only. So the tropical number is zero-shot transfer: models pretrained on the pack and fine-tuned
+  on Khartoum 1%, scored on Open Cities. 90 chips is small, so report the spread and read gaps
+  under about 3 points as noise.
+- Chip mix (Jian, 2026-12-06): 2.5D for most chips, Blender for a fixed 10 to 15% subset. Report
+  both shares and, if affordable, one arm per render path.
 
 **Arms** (same U-Net, 3000 steps, seeds 0, 1, 2, same real subset per seed):
 
@@ -113,5 +118,5 @@ variety"). Pod terminated is a done-when item.
 
 ### What I need from Jian before step 1
 1. ~~Pod spend~~ settled: $10 hard cap. Launch still waits on 2 and 3.
-2. Confirm Open Cities as the tropical set (or name another).
-3. Blender versus 2.5D share for the synthetic chips.
+2. ~~Open Cities~~ settled as the test set only (licence ODbL-1.0 checked; see Data above).
+3. ~~Blender versus 2.5D~~ settled: 2.5D for volume, Blender for 10 to 15%.
