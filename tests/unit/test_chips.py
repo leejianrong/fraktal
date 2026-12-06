@@ -97,3 +97,27 @@ def test_benchmark_cli_runs_end_to_end_on_cpu(
     assert set(envelope["data"]["iou"]) == {"real_10pct", "real_100pct"}
     report = json.loads(Path(envelope["data"]["report"]).read_text())
     assert report["recipe"]["steps"] == 2 and report["seed"] == 0
+
+
+def test_each_band_is_stretched_by_its_own_range(tmp_path: Path) -> None:
+    root = tmp_path / "spacenet2" / "khartoum"
+    (root / IMAGERY_DIR).mkdir(parents=True)
+    from fraktal.chips import _to_uint8, stretch_range
+
+    rng = np.random.default_rng(0)
+    for i in (1, 2):
+        data = np.stack([rng.integers(1, 3000, (20, 20)) * f for f in (1.0, 1.0, 0.3)]).astype(
+            "uint16"
+        )  # blue far lower than red and green, as in the raw tiles
+        with rasterio.open(
+            root / IMAGERY_DIR / f"RGB-PanSharpen_AOI_5_Khartoum_img{i}.tif", "w",
+            driver="GTiff", width=20, height=20, count=3, dtype="uint16",
+        ) as dst:  # fmt: skip
+            dst.write(data)
+    ranges = stretch_range(root, ["img1", "img2"])
+    assert ranges.shape == (3, 2)
+    assert ranges[2, 1] < 0.5 * ranges[0, 1]  # the blue band has its own, lower range
+    with rasterio.open(root / IMAGERY_DIR / "RGB-PanSharpen_AOI_5_Khartoum_img1.tif") as src:
+        image = _to_uint8(src.read(), ranges)
+    means = image.reshape(3, -1).mean(axis=1)
+    assert means.max() - means.min() < 25  # one range for all bands would leave blue ~70 lower
