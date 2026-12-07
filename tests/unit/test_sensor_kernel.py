@@ -1,9 +1,10 @@
 import hashlib
 
 import numpy as np
+import pytest
 
 from fraktal.ids import substream
-from fraktal.kernels.sensor import add_gaussian_noise, grade, sensor_chain
+from fraktal.kernels.sensor import add_gaussian_noise, grade, sar_chain, sensor_chain
 
 
 def _image() -> np.ndarray:
@@ -101,3 +102,30 @@ def test_desaturate_goes_to_grey_and_is_neutral_at_one() -> None:
     assert np.array_equal(desaturate(img, 1.0), img)
     grey = desaturate(img, 0.0).astype("int16")
     assert np.abs(grey[0] - grey[1]).max() <= 1 and np.abs(grey[1] - grey[2]).max() <= 1
+
+
+def test_sar_chain_golden_levels_without_speckle_spread() -> None:
+    # Huge looks make the speckle 1, so levels are exact: 0 dB on a -25..5 dB stretch is 25/30.
+    power = np.array([[1.0, 0.1, 1e-9]])
+    out = sar_chain(power, 1e9, -200.0, np.random.default_rng(0))
+    assert out.dtype == np.uint8
+    assert out.tolist() == [[213, 128, 0]]  # 0 dB and -10 dB sit on 212.5 and 127.5
+
+
+def test_sar_chain_speckle_has_unit_mean_and_std_of_one_over_root_looks() -> None:
+    flat = np.full((400, 400), 0.1)
+    for looks in (1.0, 4.0, 16.0):
+        out = sar_chain(flat, looks, -200.0, np.random.default_rng(1), (-40.0, 20.0), bits=16)
+        lin = 10 ** ((out.astype(float) / 65535 * 60 - 40) / 10) / 0.1
+        assert lin.mean() == pytest.approx(1.0, abs=0.03)
+        assert lin.std() == pytest.approx(1.0 / looks**0.5, rel=0.08)
+
+
+def test_sar_chain_is_seeded_and_validates() -> None:
+    flat = np.full((8, 8), 0.1)
+    a = sar_chain(flat, 4.0, -24.0, np.random.default_rng(5))
+    assert np.array_equal(a, sar_chain(flat, 4.0, -24.0, np.random.default_rng(5)))
+    with pytest.raises(ValueError, match="looks"):
+        sar_chain(flat, 0.0, -24.0, np.random.default_rng(0))
+    with pytest.raises(ValueError, match="db_range"):
+        sar_chain(flat, 4.0, -24.0, np.random.default_rng(0), (5.0, 5.0))
