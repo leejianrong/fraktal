@@ -53,6 +53,7 @@ def material(name: str, rgb: tuple[float, float, float], rough: float, seed: int
     return mat
 
 
+CLUMP_PER_M = 2.2  # leaf clump noise: about 0.45 m across a clump
 LEAF_LIT, LEAF_SHADE = 1.35, 0.6  # sunlit and shaded leaf clumps, times the crown's green (FRK-156)
 
 
@@ -63,7 +64,11 @@ def foliage_material(name: str, rgb: tuple[float, float, float], rough: float, s
     nodes, links = mat.node_tree.nodes, mat.node_tree.links
     bsdf = nodes["Principled BSDF"]
     noise = nodes.new("ShaderNodeTexNoise")
-    noise.inputs["Scale"].default_value = 14.0 + seed % 5
+    # Noise on world position, in cycles per metre: the trees are one mesh, so the default
+    # (generated) coordinates stretch across the whole tile and the crowns came out smooth
+    where = nodes.new("ShaderNodeNewGeometry")
+    links.new(where.outputs["Position"], noise.inputs["Vector"])
+    noise.inputs["Scale"].default_value = CLUMP_PER_M + 0.25 * (seed % 5)
     noise.inputs["Detail"].default_value = 10.0
     noise.inputs["Roughness"].default_value = 0.65
     stretch = nodes.new("ShaderNodeMapRange")  # clumps rather than a smooth gradient
