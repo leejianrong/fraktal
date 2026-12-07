@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import numpy as np
@@ -45,3 +46,31 @@ def test_sar_tile_shares_the_optical_grid(tmp_path: Path) -> None:
     again = sar.render_sar(world, CENTER, tmp_path / "out2", config)
     with rasterio.open(again) as src:
         assert np.array_equal(src.read(1), data)
+
+
+def test_chain_outputs_and_pairing_with_an_optical_tile(tmp_path: Path) -> None:
+    world = tmp_path / "world"
+    generate_world(world, CENTER, 3, biomes.resolve("dense_urban"))
+    config = sar.SarConfig(gsd_m=10.0, size_m=600.0, seed=4)
+    grid = render.RenderConfig(gsd_m=10.0, size_m=600.0, tile_px=60)
+    epsg, transform, (_, side) = render.region_grid(CENTER, grid)
+    optical = tmp_path / "optical"
+    optical.mkdir()
+    with rasterio.open(
+        optical / "tile.tif", "w", driver="GTiff", width=side, height=side, count=1,
+        dtype="uint8", crs=f"EPSG:{epsg}", transform=transform,
+    ) as dst:  # fmt: skip
+        dst.write(np.zeros((side, side), dtype="uint8"), 1)
+    tif = sar.render_sar(world, CENTER, tmp_path / "a", config, optical)
+    again = sar.render_sar(world, CENTER, tmp_path / "b", config)
+    with (
+        rasterio.open(tif.parent / "sar_u8.tif") as a,
+        rasterio.open(again.parent / "sar_u8.tif") as b,
+    ):
+        assert a.dtypes == ("uint8",) and a.transform == transform
+        assert np.array_equal(a.read(1), b.read(1))
+    pair = json.loads((tif.parent / "pair.json").read_text())
+    assert pair["world_id"] and pair["seed"] == 4
+    other = sar.SarConfig(gsd_m=20.0, size_m=600.0)
+    with pytest.raises(ValueError, match="not on the SAR grid"):
+        sar.render_sar(world, CENTER, tmp_path / "c", other, optical)

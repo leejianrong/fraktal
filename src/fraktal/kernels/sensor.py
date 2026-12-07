@@ -240,3 +240,35 @@ __all__ = [
     "sensor_chain",
     "transmittance",
 ]
+
+
+def sar_chain(
+    power: Any,
+    looks: float,
+    noise_floor_db: float,
+    rng: Any,
+    db_range: tuple[float, float] = (-25.0, 5.0),
+    bits: int = 8,
+) -> Any:
+    """Linear SAR power to a quantised dB image (FRK-181, ADR-0015).
+
+    Multiplicative speckle (gamma with mean 1 and ``looks`` equivalent looks), an additive noise
+    floor (``noise_floor_db`` is the equivalent sigma0 of the receiver noise, speckled too), dB
+    scaling, then a linear stretch of ``db_range`` onto ``2**bits - 1`` levels. Returns uint8 for
+    ``bits`` of 8 and uint16 above. More looks is smoother: the speckle's std is ``1/sqrt(looks)``.
+    """
+    if looks <= 0:
+        raise ValueError("looks must be positive")
+    if bits not in (8, 16):
+        raise ValueError("bits must be 8 or 16")
+    low, high = db_range
+    if high <= low:
+        raise ValueError("db_range must run from low to high")
+    arr = np.asarray(power, dtype=np.float64)
+    floor = 10.0 ** (noise_floor_db / 10.0)
+    speckle = rng.gamma(looks, 1.0 / looks, size=arr.shape)
+    db = 10.0 * np.log10(np.maximum((arr + floor) * speckle, 1e-12))
+    levels = 2**bits - 1
+    scaled = np.clip((db - low) / (high - low), 0.0, 1.0) * levels
+    out: Any = np.rint(scaled).astype(np.uint8 if bits == 8 else np.uint16)
+    return out
