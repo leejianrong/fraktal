@@ -108,6 +108,48 @@ arm 3a at least 5 points above arm 1 and at least 90% of arm 2. Read a differenc
 leftover board work it implies (for example, "arid look carries the gain, so build more arid
 variety"). Pod terminated is a done-when item.
 
+### FRK-45 scoped (2026-12-07, for Jian's go)
+
+**Real-only arms are not re-run.** Arms 1 and 2 were measured in step 0 on the same chips, 3 seeds:
+1% real 0.517, 100% real 0.642. The pod only trains the pretrain arms.
+
+**Biomes in the pack (6):** dense_urban, informal_settlement, planned_patchwork, arid_badlands,
+farmed_plain, river_plain. These are the six overhead looks above, one preset each.
+
+**Chips.** `fraktal synth --procedural --biome <b> --regions 20 --max-chips 16`, neutral tone,
+palette refit on the new train chips, held-out footprints excluded. Measured locally: one region
+takes 29 s and gives about 16 chips (4 dropped), so 20 regions per biome is about 10 minutes and
+about 320 chips. Six biomes is about an hour on this CPU, about 1,900 chips. **Render locally, ship
+a tarball**: pod CPUs are slow and billed by the hour, and render time is not a GPU cost.
+
+**Arms on the pod** (3 seeds, 3000 steps, pretrain then 1% fine-tune):
+
+| Arm | Pretrain on | Count |
+|---|---|---|
+| 3a | all six biomes together | 1 |
+| 3b..3g | one biome each | 6 |
+| 3h | all minus one (leave-one-out), run for the two biomes that look best alone | 2 |
+| 4 | previous best variant (v9 wide randomised), re-rendered on the new chips | 1 |
+
+That is 10 arms x 3 seeds = 30 runs at about 4 minutes (pretrain plus fine-tune) = about 2 hours
+on an A40. At the rate of the last ablation (about $0.50 an hour) that is **about $1 to $2 with
+margin**, far under the $10 cap. Set `RP_MAX_LIFETIME_SECS` to 4 hours and `RP_MAX_HOURLY_USD` to
+$1.50: a hard ceiling of $6.
+
+**Tropical test.** After each arm, score the Khartoum-fine-tuned model on the 90 Open Cities chips
+(zero-shot, aggregate IoU only, no chips copied to the pod: the chips stay local, so this part runs
+**locally** from the returned checkpoints; the pod must return one checkpoint per run).
+
+**Two gaps in the code to close first** (each a small PR before launch):
+1. `fraktal ablate` takes ablation variants, not biome sets. It needs a `--sets name=dir[,dir...]`
+   option so an arm can pretrain on one directory or a union, plus checkpoint saving per run.
+2. **The Blender share does not exist yet.** `fraktal synth` is the 2.5D path only. The Blender
+   overhead renders (`look_sheet.py`) produce `sensor.png` and labels per tile, not benchmark chips
+   with the split filter. Bridging them is a real piece of work (a tiling and labelling step and the
+   held-out exclusion), and Blender is slow on CPU. Recommendation: run the 2.5D arms now, report
+   the 2.5D share as 100%, and make the Blender bridge its own card; add one Blender arm (3i, 10 to
+   15% of chips) in a second, cheaper run. This departs from the 2026-12-06 split, so it needs a yes.
+
 ### Risks
 - At 1% real, seed noise is about 3 points, so per-biome arms may not separate. Mitigation: 3 seeds
   minimum, and report the leave-one-out arm as the sturdier signal.
