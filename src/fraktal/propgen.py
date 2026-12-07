@@ -554,6 +554,7 @@ GENERATORS: dict[str, Callable[[int], Prop]] = {
     "market_stall": market_stall,
     "kerb_stall": market_stall,  # the same stall, placed beside the road by the street pass
     "signboard": signboard,
+    "kerb_sign": signboard,  # the same board, stood beside the road by the street pass
     "tuk_tuk": tuk_tuk,
     "silo": silo,
     "motorbike": motorbike,

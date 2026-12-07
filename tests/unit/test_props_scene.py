@@ -228,3 +228,19 @@ def test_a_quota_keeps_vehicles_from_being_crowded_out_by_bins() -> None:
     assert vehicle_share(quota) > vehicle_share(plain)  # vehicles only fit on the narrow street
     assert vehicle_share(quota) >= 0.25  # the street is only 6 m by 200 m here
     assert quota == props_scene.sample(*args, mix=mix, stream="props:street", quota=True)
+
+
+def test_a_kerb_sign_stands_beside_the_road_with_its_face_to_the_traffic() -> None:
+    from shapely.geometry import LineString
+
+    mask = np.zeros((SIDE, SIDE), dtype="uint8")
+    roads = [(LineString([(0.0, 100.0), (200.0, 100.0)]), 8.0)]
+    out = props_scene.align_to_roads([_prop("kerb_sign", 50.0, 102.0)], roads, mask, GSD, SIDE, 3)
+    assert round(out[0]["y"] - 100.0, 1) == 4.0 + props_scene.SIGN_SETBACK_M
+    assert abs(math.sin(out[0]["yaw"])) > 0.98  # the board's face points along the road
+    mask[:, :] = 1
+    assert (
+        props_scene.align_to_roads([_prop("kerb_sign", 50.0, 102.0)], roads, mask, GSD, SIDE, 3)
+        == []
+    )
+    assert "kerb_sign" in props_scene.CITY_STREET["manila_quezon"][1]
