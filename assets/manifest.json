@@ -1283,6 +1283,69 @@
       "url": "https://kenney.nl/assets/car-kit",
       "sha256": "068ebfb25d58425afa39fe4901dc0d74b9f2155a6b1c6f0487a7e986a50c706c",
       "verified": true
+    },
+    {
+      "id": "tex-gen-asphalt-worn",
+      "file": "textures/gen-asphalt-worn.jpg",
+      "kind": "texture",
+      "source": "generated with SDXL base 1.0 on the local GPU through pueue (FRK-140, scripts/textures/sdxl_street.py)",
+      "licence": "generated-permissive",
+      "author": "Jian Lee (generated)",
+      "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+      "sha256": "72beb6809d5757fb56c225db827b176ff522f69cc3d8c3ef627c8f4d8d4426ea",
+      "verified": true,
+      "generator": {
+        "model": "stabilityai/stable-diffusion-xl-base-1.0",
+        "version": "1.0 (diffusers 0.35.1, fp16, torch 2.6.0+cu124)",
+        "licence": "CreativeML Open RAIL++-M",
+        "prompt": "worn grey asphalt road surface, visible aggregate, fine hairline cracks, faint tyre polish, dust in the pores, top-down flat orthographic photograph, even overcast lighting, seamless tileable texture, no objects",
+        "negative_prompt": "text, letters, logo, watermark, people, objects, border, frame, perspective, vignette, road markings, lines, paint",
+        "seed": 0,
+        "settings": "20 steps, 1024 px then 512 px, default sampler, circular padding for tiling",
+        "date": "2026-12-08"
+      }
+    },
+    {
+      "id": "tex-gen-asphalt-worn-normal",
+      "file": "textures/gen-asphalt-worn-normal.jpg",
+      "kind": "texture",
+      "source": "derived with fraktal.pbr from tex-gen-asphalt-worn (normal map)",
+      "licence": "generated-permissive",
+      "author": "Jian Lee (generated)",
+      "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+      "sha256": "021caaf843e1811d1c8775418aa5330f4335a999ad80544a308b991e788fb02c",
+      "verified": true,
+      "generator": {
+        "model": "stabilityai/stable-diffusion-xl-base-1.0",
+        "version": "1.0 (diffusers 0.35.1, fp16, torch 2.6.0+cu124)",
+        "licence": "CreativeML Open RAIL++-M",
+        "prompt": "worn grey asphalt road surface, visible aggregate, fine hairline cracks, faint tyre polish, dust in the pores, top-down flat orthographic photograph, even overcast lighting, seamless tileable texture, no objects",
+        "negative_prompt": "text, letters, logo, watermark, people, objects, border, frame, perspective, vignette, road markings, lines, paint",
+        "seed": 0,
+        "settings": "20 steps, 1024 px then 512 px, default sampler, circular padding for tiling",
+        "date": "2026-12-08"
+      }
+    },
+    {
+      "id": "tex-gen-asphalt-worn-rough",
+      "file": "textures/gen-asphalt-worn-rough.jpg",
+      "kind": "texture",
+      "source": "derived with fraktal.pbr from tex-gen-asphalt-worn (rough map)",
+      "licence": "generated-permissive",
+      "author": "Jian Lee (generated)",
+      "url": "https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/blob/main/LICENSE.md",
+      "sha256": "ea15d6f01fb6c81c2c80acabbb097c182de22e67eab365967a2e8a953c9b7b0b",
+      "verified": true,
+      "generator": {
+        "model": "stabilityai/stable-diffusion-xl-base-1.0",
+        "version": "1.0 (diffusers 0.35.1, fp16, torch 2.6.0+cu124)",
+        "licence": "CreativeML Open RAIL++-M",
+        "prompt": "worn grey asphalt road surface, visible aggregate, fine hairline cracks, faint tyre polish, dust in the pores, top-down flat orthographic photograph, even overcast lighting, seamless tileable texture, no objects",
+        "negative_prompt": "text, letters, logo, watermark, people, objects, border, frame, perspective, vignette, road markings, lines, paint",
+        "seed": 0,
+        "settings": "20 steps, 1024 px then 512 px, default sampler, circular padding for tiling",
+        "date": "2026-12-08"
+      }
     }
   ]
 }
