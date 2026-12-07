@@ -134,3 +134,37 @@ def test_planned_subdivisions_get_near_black_asphalt_on_local_and_arterial_roads
     assert np.allclose(out[2, 0], 0.7)
     city = seal_streets(ground, surface, "manila_quezon", 201, 202)  # cities keep the old grey
     assert city[0, 0, 0] > 0.3 and np.allclose(city[1, 0], 0.7)
+
+
+def _street() -> tuple[np.ndarray, np.ndarray]:
+    surface = np.full((SIDE, SIDE), 30, dtype="uint8")
+    surface[90:110, :] = 202  # a 10 m arterial at 0.5 m cells
+    ground = np.full((SIDE, SIDE, 3), (0.5, 0.65, 0.3), dtype="float32")
+    ground[surface == 202] = (0.33, 0.32, 0.32)
+    return ground, surface
+
+
+def test_road_grain_mottles_only_the_road_in_listed_biomes() -> None:
+    from fraktal.ground_soil import road_grain
+
+    ground, surface = _street()
+    out = road_grain(ground, surface, "manila_quezon", 3, 0.5, (201, 202))
+    road = surface == 202
+    assert np.array_equal(out[~road], ground[~road])
+    assert out[road].std() > ground[road].std() + 0.01
+    assert abs(float(out[road].mean()) - float(ground[road].mean())) < 0.02  # grain, not a tint
+    assert np.array_equal(out, road_grain(ground, surface, "manila_quezon", 3, 0.5, (201, 202)))
+    assert np.array_equal(road_grain(ground, surface, "dense_urban", 3, 0.5, (201, 202)), ground)
+
+
+def test_verge_dust_wears_a_ragged_strip_beside_the_road_only() -> None:
+    from fraktal.ground_soil import verge_dust
+
+    ground, surface = _street()
+    out = verge_dust(ground, surface, "manila_quezon", 3, 0.5, (201, 202))
+    changed = (out != ground).any(axis=-1)
+    assert not changed[surface == 202].any()  # the carriageway is untouched
+    rows = np.where(changed.any(axis=1))[0]
+    assert rows.min() >= 90 - 12 and rows.max() <= 110 + 12  # within about 6 m of the edge
+    assert changed[80:90].mean() > 0.2 and changed[60:70].mean() == 0  # a strip, not the lawn
+    assert np.array_equal(verge_dust(ground, surface, "dense_urban", 3, 0.5, (201, 202)), ground)

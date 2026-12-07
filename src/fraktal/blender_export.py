@@ -39,9 +39,11 @@ from fraktal.fields import PADDY
 from fraktal.ground_soil import (
     apply_soil,
     pavements,
+    road_grain,
     rock_relief,
     seal_streets,
     soil_style,
+    verge_dust,
     water_look,
 )
 from fraktal.ids import substream
@@ -410,6 +412,9 @@ def export_scene(
     ground = apply_soil(ground, surface, seed, gsd_m, soil_style(biome, seed))
     ground = seal_streets(ground, surface, biome, ROAD_LOCAL, ROAD_ARTERIAL)
     ground = pavements(ground, surface, mask, biome, gsd_m, (ROAD_LOCAL, ROAD_ARTERIAL))
+    streets = (ROAD_LOCAL, ROAD_ARTERIAL)
+    ground = verge_dust(ground, surface, biome, seed, gsd_m, streets)
+    ground = road_grain(ground, surface, biome, seed, gsd_m, streets)
     ripple = _smooth(seed, "ground:ripple", side, 5.0 / gsd_m)
     ground = water_look(ground, surface == WATER, gsd_m, _blur, ripple)
     if dem is not None:
