@@ -168,3 +168,13 @@ def test_verge_dust_wears_a_ragged_strip_beside_the_road_only() -> None:
     assert rows.min() >= 90 - 12 and rows.max() <= 110 + 12  # within about 6 m of the edge
     assert changed[80:90].mean() > 0.2 and changed[60:70].mean() == 0  # a strip, not the lawn
     assert np.array_equal(verge_dust(ground, surface, "dense_urban", 3, 0.5, (201, 202)), ground)
+
+
+def test_surface_kind_marks_road_cells_only_for_textured_biomes() -> None:
+    from fraktal.ground_soil import surface_kind
+
+    _, surface = _street()
+    kind = surface_kind(surface, "manila_quezon", (201, 202))
+    assert kind.dtype == np.uint8
+    assert (kind == 1).sum() == (surface == 202).sum() and kind[surface != 202].max() == 0
+    assert surface_kind(surface, "dense_urban", (201, 202)).max() == 0

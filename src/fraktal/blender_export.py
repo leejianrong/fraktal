@@ -43,6 +43,7 @@ from fraktal.ground_soil import (
     rock_relief,
     seal_streets,
     soil_style,
+    surface_kind,
     verge_dust,
     water_look,
 )
@@ -563,6 +564,7 @@ def export_scene(
         np.save(out_dir / f"cables_{key}.npy", packed_cables[key])
     np.save(out_dir / "ground.npy", ground)
     np.save(out_dir / "ground_rough.npy", rough)
+    np.save(out_dir / "ground_kind.npy", surface_kind(surface, biome, (ROAD_LOCAL, ROAD_ARTERIAL)))
     terrain = None
     if dem is not None:
         nodes, cell_m, low_m = terrain_nodes(dem, gsd_m, side * gsd_m)

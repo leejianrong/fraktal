@@ -272,6 +272,19 @@ def verge_dust(
     return np.clip(out, 0.0, 1.0).astype("float32")
 
 
+# Biomes whose carriageway takes a generated asphalt texture in the Blender ground shader (FRK-140).
+# The export writes ``ground_kind.npy`` (1 on road cells); other biomes keep the one soil detail.
+ROAD_TEXTURE = ("manila_quezon",)
+
+
+def surface_kind(surface: Any, biome: str, road_codes: Any) -> Any:
+    """uint8 per-cell kind map for the ground shader: 1 on carriageway cells of ``ROAD_TEXTURE``."""
+    kind = np.zeros(surface.shape, dtype="uint8")
+    if biome in ROAD_TEXTURE:
+        kind[np.isin(surface, road_codes)] = 1
+    return kind
+
+
 def pavements(
     ground: Any, surface: Any, building: Any, biome: str, gsd_m: float, road_codes: Any
 ) -> Any:
