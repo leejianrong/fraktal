@@ -222,3 +222,21 @@ def test_the_recorded_texture_means_match_the_image_files() -> None:
         with rasterio.open(assets / spec["image"]) as src:
             measured = src.read().astype("float64").mean(axis=(1, 2)) / 255.0
         assert measured == pytest.approx(recorded, abs=0.01), base
+
+
+def test_a_share_of_vacant_lots_is_fenced_when_the_biome_asks() -> None:
+    parcels, buildings, roads = _layers()
+    only_three = buildings.iloc[:3]  # p3 to p5 are vacant
+    args = (parcels, only_three, roads, (0.0, 0.0), 400.0, 1)
+    assert len(compounds.build(*args, share=1.0, irregular=0.0)) == 3
+    both = compounds.build(*args, share=1.0, irregular=0.0, empty_share=1.0)
+    assert len(both) == 6
+    vacant = [c for c in both if c["id"] in {"p3", "p4", "p5"}]
+    assert all(c["segments"] for c in vacant)
+    again = compounds.build(*args, share=1.0, irregular=0.0, empty_share=1.0)
+    assert both == again
+
+
+def test_only_manila_fences_vacant_lots_by_default() -> None:
+    assert compounds.EMPTY_LOT_SHARE["manila_quezon"] > 0
+    assert set(compounds.EMPTY_LOT_SHARE) == {"manila_quezon"}
