@@ -31,6 +31,9 @@ WALL_SHARE = {  # of the parcels with a building, set by eye from the board; the
     "mangrove_coast": 0.05,
 }
 DEFAULT_SHARE = 0.3
+# Share of parcels with no building that are fenced anyway: vacant lots behind hoardings (FRK-149).
+# Only listed biomes change; every other biome keeps its walls and so its renders.
+EMPTY_LOT_SHARE = {"manila_quezon": 0.4}
 WALL_MATERIALS = (
     "wall-cream", "wall-ochre", "wall-grey", "wall-brick",
     "wall-white", "wall-sand", "wall-terracotta",
@@ -104,6 +107,7 @@ def build(
     share: float,
     biome: str = "",
     irregular: float = IRREGULAR_SHARE,
+    empty_share: float | None = None,
 ) -> list[dict[str, Any]]:
     """Compounds as dicts: ``id``, ``kind``, ``height_m``, ``material``, ``segments`` (each
     [x0, y0, x1, y1] in tile metres) and ``yard`` (a free point inside, or None). The three layers
@@ -115,6 +119,7 @@ def build(
     west, south = origin
     tile = box(west, south, west + size_m, south + size_m)
     built = set(map(str, buildings["parcel_id"])) if "parcel_id" in buildings else set()
+    vacant = EMPTY_LOT_SHARE.get(biome, 0.0) if empty_share is None else empty_share
     road_lines = {r.id: r.geometry for r in roads.itertuples()}
     out: list[dict[str, Any]] = []
     for parcel in parcels.sort_values("id").itertuples():
@@ -122,7 +127,7 @@ def build(
         roll, height = float(rng.uniform()), float(rng.uniform(1.8, 2.4))
         material = WALL_MATERIALS[int(rng.integers(0, len(WALL_MATERIALS)))]
         kind_roll, sheet_pick = float(rng.uniform()), int(rng.integers(0, len(SHEET_MATERIALS)))
-        if roll >= share or str(parcel.id) not in built:
+        if roll >= (share if str(parcel.id) in built else min(share, vacant)):
             continue
         inner = parcel.geometry.buffer(-INSET_M, join_style="mitre")
         if inner.is_empty or inner.geom_type != "Polygon" or inner.area < MIN_AREA_M2:
