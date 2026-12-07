@@ -3,7 +3,7 @@ import math
 import numpy as np
 import pytest
 
-from fraktal.kernels.sar import backscatter, local_incidence_cos
+from fraktal.kernels.sar import backscatter, local_incidence_cos, project
 
 SIGMA = 0.1
 
@@ -64,3 +64,44 @@ def test_shape_mismatch_is_rejected() -> None:
     dsm, sigma, n = flat()
     with pytest.raises(ValueError, match="shape"):
         backscatter(dsm, 5.0, 90.0, 35.0, sigma[:2], n)
+
+
+def block_scene() -> np.ndarray:
+    dsm = np.zeros((5, 16))
+    dsm[:, 8:11] = 10.0  # a 10 m block on 5 m pixels
+    return dsm
+
+
+def test_golden_block_layover_double_bounce_and_shadow() -> None:
+    # Radar looks east at 45 degrees: the roof moves 2 px west onto the ground in front of the
+    # wall (layover), the wall foot gets a bright corner line, 2 px behind the block get nothing.
+    dsm = block_scene()
+    image, labels = project(dsm, 5.0, 90.0, 45.0, np.full(dsm.shape, 0.1))
+    assert "".join(map(str, labels[2])) == "0000001100022000"
+    assert image[2, 7] > 0.8  # layover plus double bounce
+    assert image[2, 6] == pytest.approx(0.2, abs=0.02)  # roof over ground
+    assert np.allclose(image[2, [1, 2, 3, 4]], 0.1)  # open ground is untouched
+
+
+def test_projection_conserves_power_away_from_the_scene_edges() -> None:
+    dsm = block_scene()
+    sigma = np.full(dsm.shape, 0.1)
+    image, _ = project(dsm, 5.0, 90.0, 45.0, sigma, corner_gain=0.0)
+    lit_total = float(image[2].sum())
+    assert lit_total <= float(sigma[2].sum()) + 1e-6  # shadow only removes power
+
+
+def test_flat_ground_is_unchanged_in_any_direction() -> None:
+    dsm = np.zeros((12, 12))
+    for az in (0.0, 37.0, 90.0, 215.0):
+        image, labels = project(dsm, 5.0, az, 35.0, np.full(dsm.shape, 0.1))
+        assert np.allclose(image[3:9, 3:9], 0.1, atol=0.02)
+        assert not labels[3:9, 3:9].any()
+
+
+def test_a_uniform_lift_of_the_surface_changes_nothing() -> None:
+    dsm = block_scene()
+    sigma = np.full(dsm.shape, 0.1)
+    low = project(dsm, 5.0, 90.0, 45.0, sigma)
+    high = project(dsm + 300.0, 5.0, 90.0, 45.0, sigma)
+    assert np.array_equal(low[0], high[0]) and np.array_equal(low[1], high[1])

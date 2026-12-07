@@ -24,9 +24,9 @@ def test_sar_tile_shares_the_optical_grid(tmp_path: Path) -> None:
     world = tmp_path / "world"
     cfg = biomes.resolve("dense_urban")
     generate_world(world, CENTER, 3, cfg)
-    config = sar.SarConfig(gsd_m=10.0, size_m=600.0)
+    config = sar.SarConfig(gsd_m=5.0, size_m=600.0)
     tif = sar.render_sar(world, CENTER, tmp_path / "out", config)
-    grid = render.RenderConfig(gsd_m=10.0, size_m=600.0, tile_px=60)
+    grid = render.RenderConfig(gsd_m=5.0, size_m=600.0, tile_px=120)
     epsg, transform, (_, side) = render.region_grid(CENTER, grid)
     with rasterio.open(tif) as src:
         assert src.crs.to_epsg() == epsg
@@ -35,7 +35,13 @@ def test_sar_tile_shares_the_optical_grid(tmp_path: Path) -> None:
         data = src.read(1)
         assert src.tags()["band"] == "C"
     assert data.dtype == np.float32
-    assert np.isfinite(data).all() and (data > 0).all()
+    assert np.isfinite(data).all() and (data >= 0).all()
+    with rasterio.open(tif.parent / "sar_labels.tif") as src:
+        labels = src.read(1)
+        assert src.transform == transform
+    assert set(np.unique(labels)) <= {0, 1, 2}
+    assert (labels > 0).any()
+    assert data[labels == 2].mean() < 0.5 * data[labels == 0].mean()
     again = sar.render_sar(world, CENTER, tmp_path / "out2", config)
     with rasterio.open(again) as src:
         assert np.array_equal(src.read(1), data)

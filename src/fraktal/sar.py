@@ -20,7 +20,7 @@ import rasterio
 from rasterio.enums import Resampling
 
 from fraktal import render, world
-from fraktal.kernels.sar import backscatter
+from fraktal.kernels.sar import backscatter, project
 
 # (sigma_ref linear at the nominal angle, exponent). Rough surfaces fall off slowly; smooth and
 # specular ones (asphalt, water) fall off fast. dB at 35 degrees in brackets.
@@ -49,6 +49,7 @@ class SarConfig:
     incidence_deg: float = 35.0
     band: str = "C"
     polarisation: str = "VV"
+    corner_gain: float = 1.0  # double bounce at wall feet, linear power (0 turns it off)
 
 
 def class_levels(surface: Any, building_mask: Any) -> tuple[Any, Any]:
@@ -68,7 +69,7 @@ def render_sar(
     out_dir: Path,
     config: SarConfig | None = None,
 ) -> Path:
-    """Write ``sar.tif`` and ``sar.json`` to ``out_dir``; returns the tif path."""
+    """Write ``sar.tif``, ``sar_labels.tif`` and ``sar.json``; returns the ``sar.tif`` path."""
     config = config or SarConfig()
     grid = render.RenderConfig(
         gsd_m=config.gsd_m,
@@ -97,6 +98,15 @@ def render_sar(
         sigma_ref,
         exponent,
     )
+    surface_height = dem + height
+    sigma0, labels = project(
+        surface_height,
+        config.gsd_m,
+        config.look_azimuth_deg,
+        config.incidence_deg,
+        sigma0,
+        config.corner_gain,
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
     tif = out_dir / "sar.tif"
     meta = {
@@ -106,8 +116,14 @@ def render_sar(
         "incidence_deg": config.incidence_deg,
         "gsd_m": config.gsd_m,
         "units": "linear sigma0 (power)",
+        "labels": "sar_labels.tif: 1 layover, 2 shadow (no return)",
         "crs": f"EPSG:{epsg}",
     }
+    with rasterio.open(
+        out_dir / "sar_labels.tif", "w", driver="GTiff", width=side, height=side, count=1,
+        dtype="uint8", crs=f"EPSG:{epsg}", transform=transform, compress="deflate",
+    ) as dst:  # fmt: skip
+        dst.write(labels, 1)
     with rasterio.open(
         tif, "w", driver="GTiff", width=side, height=side, count=1, dtype="float32",
         crs=f"EPSG:{epsg}", transform=transform, compress="deflate",
