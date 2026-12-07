@@ -214,6 +214,64 @@ KERB_RGB = (222.0, 219.0, 212.0)
 PAVEMENT_M, KERB_M = 1.8, 0.5
 
 
+# Eye-level street ground (FRK-149), set by eye from the Quezon photos and only for biomes listed:
+# the road is not an even grey (aggregate, patched and polished lanes), and the grass does not run
+# to the kerb: a worn, dusty strip lies along the carriageway edge.
+ROAD_GRAIN = {"manila_quezon": 0.07}  # std of the multiplicative mottling on the road
+ROAD_GRAIN_CELLS_M = ((5.0, 0.35), (1.5, 0.4), (0.5, 0.25))
+VERGE_DUST = {
+    "manila_quezon": ((178 / 255, 160 / 255, 132 / 255), 4.5, 0.75)
+}  # colour, reach m, cover
+VERGE_CELLS_M = ((14.0, 0.5), (4.0, 0.3), (1.2, 0.2))
+
+
+def road_grain(
+    ground: Any, surface: Any, biome: str, seed: int, gsd_m: float, road_codes: Any
+) -> Any:
+    """``ground`` with a multi-scale mottle on the road cells of a biome of ``ROAD_GRAIN``."""
+    amount = ROAD_GRAIN.get(biome)
+    if amount is None:
+        return ground
+    side = surface.shape[0]
+    field = np.sum(
+        [
+            w * _noise(seed, f"road:grain{n}", side, c, gsd_m)
+            for n, (c, w) in enumerate(ROAD_GRAIN_CELLS_M)
+        ],
+        axis=0,
+    )
+    field = field / max(float(np.std(field)), 1e-6) * amount  # unit std, then the amount
+    road = np.isin(surface, road_codes)[..., None]
+    out = np.where(road, ground * (1.0 + field[..., None]), ground)
+    return np.clip(out, 0.0, 1.0).astype("float32")
+
+
+def verge_dust(
+    ground: Any, surface: Any, biome: str, seed: int, gsd_m: float, road_codes: Any
+) -> Any:
+    """``ground`` with a ragged dusty strip along the road edge in a biome of ``VERGE_DUST``.
+
+    Only cells that are not road; the strip's width and cover vary along the road with noise.
+    """
+    spec = VERGE_DUST.get(biome)
+    if spec is None:
+        return ground
+    from fraktal.coast import box_any
+
+    colour, reach_m, cover = spec
+    side = surface.shape[0]
+    road = np.isin(surface, road_codes)
+    near = box_any(road, max(1, round(reach_m / gsd_m))) & ~road
+    field = sum(
+        w * _noise(seed, f"verge:dust{n}", side, c, gsd_m) for n, (c, w) in enumerate(VERGE_CELLS_M)
+    )
+    inner = box_any(road, max(1, round(reach_m / 3 / gsd_m))) & ~road  # always worn by the kerb
+    worn = near & ((field > (1.0 - 2.0 * cover) * 0.6) | inner)
+    alpha = np.clip(0.55 + 0.5 * field, 0.3, 0.9) * worn
+    out = ground * (1 - alpha[..., None]) + np.array(colour, dtype="float32") * alpha[..., None]
+    return np.clip(out, 0.0, 1.0).astype("float32")
+
+
 def pavements(
     ground: Any, surface: Any, building: Any, biome: str, gsd_m: float, road_codes: Any
 ) -> Any:
