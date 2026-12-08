@@ -86,6 +86,9 @@ def main() -> int:
         help="CC0 car models for traffic (default; --no-car-meshes for the boxes)",
     )  # fmt: skip
     ap.add_argument("--cars-per-km", type=float, default=60.0, help="the pods use 25")
+    ap.add_argument(
+        "--prop-density", type=float, help="props per km2 (0 for none; default as render3d)"
+    )
     ap.add_argument("--seed", type=int, default=7, help="world and light seed for the render")
     ap.add_argument("--people-per-km", type=float, default=600.0, help="the pods use 30")
     ap.add_argument("--eye-sensor", choices=["phone", "dashcam"], help="camera chain (FRK-165)")
@@ -116,6 +119,8 @@ def main() -> int:
             "--people-per-km", str(args.people_per_km),
             "--samples", str(args.samples), "--seed", str(args.seed), "--device", args.device,
         ]  # fmt: skip
+        if args.prop_density is not None:
+            cmd += ["--prop-density", str(args.prop_density)]
         if args.depth:
             cmd += ["--depth"]
         if args.leaf_cards is not None:
