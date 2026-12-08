@@ -72,6 +72,12 @@ BIOME_SOIL: dict[str, SoilStyle] = {
     "nairobi_centre": SoilStyle(
         *LATERITE, share=0.5, green_mute=0.6, bare_is_soil=True, speckle=0.1
     ),
+    "accra": SoilStyle(*LATERITE, share=0.75, green_mute=0.6, bare_is_soil=True, speckle=0.12),
+    "kampala": SoilStyle(*LATERITE, share=0.7, green_mute=0.5, bare_is_soil=True, speckle=0.1),
+    "jakarta": SoilStyle(*LATERITE, share=0.35, green_mute=0.4, bare_is_soil=True, speckle=0.08),
+    "cebu": SoilStyle(*LATERITE, share=0.4, green_mute=0.5, bare_is_soil=True, speckle=0.08),
+    "dar_es_salaam": SoilStyle(*OCHRE, share=0.6, green_mute=0.5, bare_is_soil=True, speckle=0.1),
+    "mandalay": SoilStyle(*OCHRE, share=0.85, green_mute=0.8, bare_is_soil=True, speckle=0.18),
     "dense_urban": SoilStyle(
         *LATERITE, share=0.75, green_mute=0.9, bare_is_soil=True, mute_tree_cover=True, speckle=0.18
     ),
@@ -90,6 +96,12 @@ DEFAULT_SOIL = SoilStyle(*OCHRE, share=0.4)
 # set against overhead chips; at eye level it renders about twice as bright as the photos' asphalt
 # (road brightness 0.81 against 0.44 in Manila-Quezon), so these streets take an asphalt grey.
 SEALED_STREETS = (
+    "accra",
+    "cebu",
+    "dar_es_salaam",
+    "jakarta",
+    "kampala",
+    "mandalay",
     "khartoum_city",
     "manila_quezon",
     "nairobi_centre",

@@ -188,3 +188,23 @@ def test_informal_settlement_is_byte_identical_per_seed(tmp_path: Path) -> None:
     one, two = _informal_world(tmp_path / "a", 5), _informal_world(tmp_path / "b", 5)
     assert one["world_id"] == two["world_id"] and one["layers"] == two["layers"]
     assert one["biome"] == "informal_settlement"
+
+
+CITIES_FRK151 = {
+    "accra": "right",
+    "cebu": "right",
+    "dar_es_salaam": "left",
+    "jakarta": "left",
+    "kampala": "left",
+    "mandalay": "right",
+}
+
+
+def test_the_frk151_cities_are_pilot_variants_with_their_own_drive_side_and_style_rows() -> None:
+    from fraktal import ground_soil, props_scene, trees3d
+
+    for name, side in CITIES_FRK151.items():
+        config = resolve(name)
+        assert config.biome == name and config.roads.drive_side == side
+        assert name in props_scene.CITY_STREET and name in trees3d.STREET_TREES
+        assert name in ground_soil.SEALED_STREETS

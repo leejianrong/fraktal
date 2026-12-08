@@ -19,8 +19,11 @@ from fraktal import lighting
 from fraktal.kernels import metering as k
 
 
-def apply(out_dir: Path) -> dict[str, Any]:
-    """Meter ``out_dir/frames`` in place; return the note for ``render.json``."""
+def apply(out_dir: Path, saturation: float = 1.0) -> dict[str, Any]:
+    """Meter ``out_dir/frames`` in place; return the note for ``render.json``.
+
+    ``saturation`` (below one for a city whose photos are greyer than the render) scales the
+    colour after the gamma, one factor for the whole strip."""
     import rasterio
 
     files = sorted((out_dir / "frames").glob("frame_*.png"))
@@ -39,6 +42,8 @@ def apply(out_dir: Path) -> dict[str, Any]:
     )
     for path, rgb in zip(files, frames, strict=True):
         out = k.apply_gamma(rgb, gamma)
+        if saturation != 1.0:
+            out = k.apply_saturation(out, saturation)
         with rasterio.open(
             path, "w", driver="PNG", width=out.shape[2], height=out.shape[1], count=3, dtype="uint8"
         ) as dst:
@@ -49,6 +54,7 @@ def apply(out_dir: Path) -> dict[str, Any]:
         "brightness_after": round(k.mean_after(hist, gamma), 4),
         "target": lighting.METER_TARGET,
         "strength": lighting.METER_STRENGTH,
+        "saturation": saturation,
     }
     (out_dir / "metering.json").write_text(json.dumps(note, indent=2, sort_keys=True))
     return note

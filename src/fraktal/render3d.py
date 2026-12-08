@@ -411,7 +411,8 @@ def render(
                 dst.write(code)
     extra: dict[str, Any] = {}
     if meter and poses and _is_eye_level(out_dir):  # auto-exposure (FRK-171), before the chain
-        extra["metering"] = metering.apply(out_dir)
+        grade = (scene.get("sky") or {}).get("eye_level") or {}
+        extra["metering"] = metering.apply(out_dir, float(grade.get("saturation", 1.0)))
         emit("render3d_metering", **extra["metering"])
     if eye_sensor and poses:  # phone or dashcam camera (FRK-165); before tracks read the labels
         from fraktal import eyesensor

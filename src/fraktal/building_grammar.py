@@ -108,7 +108,12 @@ FASCIA_Z_M = (2.7, 3.25)  # the sign band, above the shutter
 AWNING_SHARE, AWNING_OUT_M, AWNING_Z_M = 0.5, 1.1, (2.6, 2.25)  # at the wall, at the outer edge
 # A shop row (Nairobi centre, FRK-150): the street wall of a mid-rise block is a run of shops, each
 # with its own sign, and many with a blade sign standing out from the wall.
-SHOP_ROW_SHARE = {"nairobi_centre": 0.85}  # of flat-roofed buildings with a long street wall
+SHOP_ROW_SHARE = {
+    "nairobi_centre": 0.85,
+    "cebu": 0.7,
+    "dar_es_salaam": 0.7,
+    "kampala": 0.6,
+}  # of flat-roofed buildings with a long street wall
 ROW_MARGIN_M, ROW_BAY_M, ROW_MAX_BAYS = 0.8, (3.6, 6.2), 6
 ROW_MIN_STOREY_M = 2.8  # a sign may overlap the first-floor windows, as real ones do
 BLADE_SHARE, BLADE_OUT_M, BLADE_Z_M, BLADE_W_M = 0.5, 0.9, (3.5, 4.7), 0.08

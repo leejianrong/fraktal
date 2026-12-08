@@ -70,6 +70,12 @@ STYLES: dict[str, Style] = {
         "dashed", True, True, 1.8
     ),  # marked asphalt; a narrow pavement, so people have somewhere to walk
     "nairobi_centre": Style("dashed", True, True, 2.5),  # paver pavements, bollards, markings
+    "accra": Style("dashed", True, True, 1.2),
+    "cebu": Style("dashed", True, True, 1.5),
+    "dar_es_salaam": Style("dashed", True, True, 2.0),
+    "jakarta": Style("dashed", True, True, 1.5),
+    "kampala": Style("dashed", True, True, 1.5),
+    "mandalay": Style("dashed", True, True, 1.5),
     "khartoum_city": Style(
         "none", False, True, 1.5
     ),  # faint markings; a worn pavement strip for people to walk on

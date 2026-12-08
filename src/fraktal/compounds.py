@@ -25,6 +25,12 @@ WALL_SHARE = {  # of the parcels with a building, set by eye from the board; the
     "khartoum_city": 0.55,
     "manila_quezon": 0.5,  # hoarding fences and painted block walls along the street
     "nairobi_centre": 0.15,  # shopfronts on the pavement, few compounds
+    "accra": 0.55,  # walled plots along the road
+    "cebu": 0.1,  # shopfronts to the pavement
+    "dar_es_salaam": 0.15,
+    "jakarta": 0.35,
+    "kampala": 0.3,
+    "mandalay": 0.4,
     "informal_settlement": 0.25,
     "oil_palm_plantation": 0.05,
     "paddy_terraces": 0.05,
