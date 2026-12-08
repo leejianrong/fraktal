@@ -35,10 +35,21 @@ EYE_LEVEL = {"sun": 0.8, "fill": 0.8, "sky_seen": 0.6}
 # A city can set its own light (FRK-155). Hazy: (least dust, most dust, how far the zenith pales).
 # Khartoum's photos have a pale grey-yellow sky with no blue in it. Nairobi's streets are 18 to 40 m
 # canyons, so its sun and sky are not turned down as far (0.35 against 0.49 in the photos).
-HAZY: dict[str, tuple[float, float, float]] = {"khartoum_city": (0.85, 1.0, 0.8)}
+HAZY: dict[str, tuple[float, float, float]] = {
+    "khartoum_city": (0.85, 1.0, 0.8),
+    "mandalay": (0.5, 0.7, 0.5),  # dusty and bright, the photos wash out toward the horizon
+}
+# ``saturation`` (optional) scales the metered frames' colour: the photos are greyer than the
+# render (HSV saturation 0.17 to 0.21 against 0.25 to 0.34), so a city lists the ratio it measured.
 EYE_LEVEL_BY_BIOME: dict[str, dict[str, float]] = {
     "nairobi_centre": {"sun": 1.1, "fill": 1.3, "sky_seen": 0.6},
-    "manila_quezon": {"sun": 0.9, "fill": 0.92, "sky_seen": 0.6},
+    "manila_quezon": {"sun": 0.9, "fill": 0.92, "sky_seen": 0.6, "saturation": 0.8},
+    "accra": {"sun": 1.0, "fill": 1.1, "sky_seen": 0.6, "saturation": 0.7},
+    "cebu": {"sun": 0.9, "fill": 0.95, "sky_seen": 0.6, "saturation": 0.6},
+    "dar_es_salaam": {"sun": 1.0, "fill": 1.1, "sky_seen": 0.6, "saturation": 0.75},
+    "jakarta": {"sun": 0.9, "fill": 0.95, "sky_seen": 0.6, "saturation": 0.7},
+    "kampala": {"sun": 1.0, "fill": 1.15, "sky_seen": 0.6, "saturation": 0.7},
+    "mandalay": {"sun": 1.0, "fill": 1.1, "sky_seen": 0.6, "saturation": 0.8},
 }
 # Light variety for street views (FRK-168), from its own stream so the light above is unchanged.
 # The sun's height offset in degrees: a lower sun is warmer with longer shadows.

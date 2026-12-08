@@ -68,6 +68,20 @@ CITY_STREET: dict[str, tuple[float, dict[str, float]]] = {
                              "kerb_stall": 0.08, "dumpster": 0.04, "rubbish_pile": 0.06}),
     "khartoum_city": (5.0, {"car": 0.26, "minibus": 0.14, "tuk_tuk": 0.10, "motorbike": 0.12,
                             "pedestrian": 0.14, "kerb_stall": 0.10, "rubbish_pile": 0.14}),
+    # FRK-151, set by eye from each city's ground photos
+    "accra": (6.0, {"car": 0.28, "minibus": 0.16, "motorbike": 0.06, "pedestrian": 0.22,
+                    "kerb_stall": 0.16, "dumpster": 0.04, "rubbish_pile": 0.08}),
+    "kampala": (7.0, {"motorbike": 0.28, "minibus": 0.18, "car": 0.18, "pedestrian": 0.20,
+                      "kerb_stall": 0.08, "rubbish_pile": 0.08}),
+    "dar_es_salaam": (7.0, {"car": 0.26, "minibus": 0.18, "motorbike": 0.14, "tuk_tuk": 0.10,
+                            "pedestrian": 0.20, "kerb_stall": 0.08, "rubbish_pile": 0.04}),
+    "jakarta": (8.0, {"motorbike": 0.34, "car": 0.20, "minibus": 0.08, "tuk_tuk": 0.06,
+                      "pedestrian": 0.14, "kerb_stall": 0.10, "rubbish_pile": 0.04,
+                      "kerb_sign": 0.04}),
+    "cebu": (8.0, {"motorbike": 0.26, "jeepney": 0.14, "tuk_tuk": 0.12, "car": 0.14,
+                   "pedestrian": 0.16, "kerb_stall": 0.12, "kerb_sign": 0.06}),
+    "mandalay": (6.0, {"motorbike": 0.38, "car": 0.16, "tuk_tuk": 0.10, "pedestrian": 0.14,
+                       "kerb_stall": 0.10, "rubbish_pile": 0.08, "dumpster": 0.04}),
 }  # fmt: skip
 
 

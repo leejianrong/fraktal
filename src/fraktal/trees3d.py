@@ -27,6 +27,12 @@ MIX: dict[str, tuple[float, float, float]] = {
     "khartoum_city": (0.85, 0.05, 0.10),
     "manila_quezon": (0.80, 0.15, 0.05),  # big broadleaf street trees, the odd coconut palm
     "nairobi_centre": (0.85, 0.08, 0.07),  # jacaranda and other street trees, a few palms
+    "accra": (0.8, 0.1, 0.1),
+    "cebu": (0.7, 0.2, 0.1),
+    "dar_es_salaam": (0.55, 0.4, 0.05),  # coconut and royal palms among the street trees
+    "jakarta": (0.8, 0.15, 0.05),
+    "kampala": (0.85, 0.08, 0.07),
+    "mandalay": (0.8, 0.15, 0.05),
     "informal_settlement": (0.45, 0.35, 0.20),
     "oil_palm_plantation": (0.35, 0.55, 0.10),
     "paddy_terraces": (0.50, 0.40, 0.10),
@@ -55,6 +61,12 @@ VARIETY_MIX: dict[str, tuple[float, float, float]] = {
     "khartoum_city": (0.40, 0.40, 0.7),
     "manila_quezon": (0.0, 0.1, 0.0),
     "nairobi_centre": (0.05, 0.1, 0.0),
+    "accra": (0.1, 0.2, 0.0),
+    "cebu": (0.0, 0.1, 0.0),
+    "dar_es_salaam": (0.0, 0.1, 0.0),
+    "jakarta": (0.0, 0.1, 0.0),
+    "kampala": (0.05, 0.1, 0.0),
+    "mandalay": (0.2, 0.3, 0.0),
     "informal_settlement": (0.20, 0.30, 0.1),
     "oil_palm_plantation": (0.0, 0.05, 0.0),
     "paddy_terraces": (0.0, 0.10, 0.0),
@@ -83,6 +95,12 @@ PER_HA = {  # trees and shrubs per hectare before ``density``
     "khartoum_city": 30.0,  # the photos are almost treeless (1 to 2% vegetation)
     "manila_quezon": 160.0,  # heavy canopy: a third of the frame is vegetation
     "nairobi_centre": 70.0,
+    "accra": 110.0,
+    "cebu": 90.0,
+    "dar_es_salaam": 50.0,
+    "jakarta": 170.0,
+    "kampala": 130.0,
+    "mandalay": 60.0,
     "informal_settlement": 40.0,
     "oil_palm_plantation": 25.0,
     "paddy_terraces": 40.0,
@@ -111,6 +129,12 @@ STREET_TREES: dict[str, tuple[float, float, float, str]] = {
     #  species: "canopy" is lush green, "canopy_dry" a dusty olive)
     "manila_quezon": (11.0, 0.75, 5.0, "canopy"),  # rain trees and mahogany, crowns nearly touching
     "nairobi_centre": (16.0, 0.55, 4.0, "canopy"),  # jacaranda and other avenue trees
+    "accra": (14.0, 0.6, 4.0, "canopy"),
+    "cebu": (24.0, 0.3, 3.0, "canopy"),
+    "dar_es_salaam": (22.0, 0.4, 4.0, "canopy"),  # shade trees and palms along the avenues
+    "jakarta": (10.0, 0.8, 4.5, "canopy"),  # big trees over the road and the bus lane
+    "kampala": (14.0, 0.65, 4.0, "canopy"),
+    "mandalay": (18.0, 0.5, 4.0, "canopy_dry"),  # boulevard trees, dusty olive
     "khartoum_city": (28.0, 0.20, 3.0, "canopy_dry"),  # neem; the photos are 1 to 2% vegetation
     "planned_suburb": (14.0, 0.7, 2.6, "canopy_dry"),  # a street tree per lot or two (FRK-188)
     "planned_cul_de_sac": (14.0, 0.7, 2.6, "canopy_dry"),

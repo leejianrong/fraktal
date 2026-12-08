@@ -98,3 +98,33 @@ def test_only_eye_level_strips_are_metered_and_it_can_be_turned_off(
     assert (tmp_path / "street" / "metering.json").is_file()
     assert "metering" not in run("off", trajectory="street", waypoints=way, meter=False)
     assert "metering" not in run("flight", trajectory="flight")
+
+
+def test_saturation_scales_the_distance_from_grey_and_keeps_grey_put() -> None:
+    rgb = np.array([[[200]], [[100]], [[50]]], dtype="uint8")  # (3, 1, 1), a warm orange
+    assert np.array_equal(k.apply_saturation(rgb, 1.0), rgb)
+    half = k.apply_saturation(rgb, 0.5)[:, 0, 0]
+    assert half.tolist() == [159, 109, 84]  # halfway from each channel to the luma, 117.65
+    grey = frame(90)
+    assert np.array_equal(k.apply_saturation(grey, 0.3), grey)
+    assert k.apply_saturation(rgb, 0.0)[:, 0, 0].tolist() == [118, 118, 118]
+
+
+def test_apply_takes_a_saturation_factor_and_records_it(tmp_path: Path) -> None:
+    coloured = np.zeros((3, 8, 8), dtype="uint8")
+    coloured[0], coloured[1], coloured[2] = 160, 80, 40
+    spread = {}
+    for name, factor in (("full", 1.0), ("half", 0.5)):
+        for i in range(2):
+            write(tmp_path / name / "frames" / f"frame_{i:04d}.png", coloured)
+        note = metering.apply(tmp_path / name, saturation=factor)
+        assert note["saturation"] == factor
+        with rasterio.open(tmp_path / name / "frames" / "frame_0000.png") as src:
+            r, _g, b = (int(v) for v in src.read()[:, 0, 0])
+        spread[name] = r - b
+    assert spread["half"] == pytest.approx(0.5 * spread["full"], abs=2)
+
+
+def test_the_cities_with_a_saturation_factor_keep_it_inside_a_sane_range() -> None:
+    for biome, grade in lighting.EYE_LEVEL_BY_BIOME.items():
+        assert 0.4 <= grade.get("saturation", 1.0) <= 1.0, biome

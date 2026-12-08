@@ -34,6 +34,12 @@ NEIGHBOURS = 2  # each pole is wired to the nearest two poles further along the 
 STYLES: dict[str, tuple[float, float, int, float]] = {
     "manila_quezon": (28.0, 9.0, 5, 2.4),  # dense bundles on concrete poles
     "nairobi_centre": (36.0, 9.0, 3, 2.4),
+    "accra": (40.0, 9.0, 3, 2.4),
+    "cebu": (24.0, 9.0, 6, 2.4),  # dense bundles on every street
+    "dar_es_salaam": (38.0, 9.0, 3, 2.4),
+    "jakarta": (24.0, 9.0, 6, 2.4),
+    "kampala": (34.0, 9.0, 3, 2.4),
+    "mandalay": (32.0, 9.0, 4, 2.4),
     "khartoum_city": (45.0, 8.5, 2, 2.4),
 }
 

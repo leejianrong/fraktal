@@ -48,3 +48,12 @@ def apply_gamma(rgb: Any, gamma: float) -> Any:
     lut = np.round(255.0 * (np.arange(LEVELS) / (LEVELS - 1)) ** gamma).astype("uint8")
     out: Any = lut[np.asarray(rgb)]
     return out
+
+
+def apply_saturation(rgb: Any, factor: float) -> Any:
+    """Scale each pixel's distance from its grey (Rec. 709 luma) by ``factor``, (3, H, W) uint8."""
+    x = np.asarray(rgb, dtype=np.float32)
+    luma = 0.2126 * x[0] + 0.7152 * x[1] + 0.0722 * x[2]
+    out = np.clip(luma + (x - luma) * factor, 0.0, 255.0)
+    result: Any = np.round(out).astype("uint8")
+    return result

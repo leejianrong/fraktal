@@ -459,6 +459,128 @@ BIOMES: dict[str, Biome] = {
 }
 
 
+def _city(
+    name: str,
+    base: str,
+    description: str,
+    drive_side: str,
+    roads: dict[str, Any],
+    parcels: dict[str, Any],
+    buildings: dict[str, Any],
+) -> Biome:
+    """A city biome that is one of the pilots with the changes the city's photos ask for."""
+    cfg = BIOMES[base].config
+    return Biome(
+        name,
+        description,
+        dataclasses.replace(
+            cfg,
+            biome=name,
+            roads=dataclasses.replace(cfg.roads, drive_side=drive_side, **roads),
+            parcels=dataclasses.replace(cfg.parcels, **parcels),
+            buildings=dataclasses.replace(cfg.buildings, **buildings),
+        ),
+    )
+
+
+# City lookalikes (FRK-151): each is a pilot's biome with what the city's photos change. The
+# per-biome style tables (soil, props, trees, wires, lighting) carry the rest of the profile.
+_CITY_VARIANTS: tuple[tuple[Any, ...], ...] = (
+    (
+        "accra",
+        "manila_quezon",
+        "Accra (FRK-151): wide asphalt, red-earth verges, low painted blocks, markets.",
+        "right",
+        {"arterial_width_m": 17.0, "local_width_m": 8.0},
+        {},
+        {
+            "built_probability_core": 0.7,
+            "built_probability_edge": 0.5,
+            "front_setback_m": 4.0,
+            "height_core_m": (5.0, 12.0),
+            "height_edge_m": (3.5, 8.0),
+        },
+    ),
+    (
+        "cebu",
+        "manila_quezon",
+        "Cebu City (FRK-151): narrow streets, shopfronts to the pavement, wires, tricycles.",
+        "right",
+        {"arterial_width_m": 16.0, "local_width_m": 7.0, "local_spacing_m": 90.0},
+        {"frontage_m": (6.0, 12.0)},
+        {
+            "built_probability_core": 0.9,
+            "built_probability_edge": 0.75,
+            "front_setback_m": 2.5,
+            "side_setback_m": 0.3,
+            "height_core_m": (8.0, 18.0),
+            "height_edge_m": (5.0, 12.0),
+        },
+    ),
+    (
+        "dar_es_salaam",
+        "nairobi_centre",
+        "Dar es Salaam (FRK-151): mid-rise arcaded blocks, palms, pale sandy ground.",
+        "left",
+        {"arterial_width_m": 17.0, "local_width_m": 8.0},
+        {},
+        {
+            "built_probability_core": 0.9,
+            "built_probability_edge": 0.7,
+            "height_core_m": (18.0, 40.0),
+            "height_edge_m": (6.0, 18.0),
+        },
+    ),
+    (
+        "jakarta",
+        "manila_quezon",
+        "Jakarta (FRK-151): dense low blocks, motorbike streets, bundled wires, big trees.",
+        "left",
+        {"arterial_width_m": 19.0, "local_width_m": 8.0},
+        {"frontage_m": (8.0, 16.0)},
+        {
+            "built_probability_core": 0.9,
+            "built_probability_edge": 0.75,
+            "front_setback_m": 4.0,
+            "height_core_m": (8.0, 22.0),
+            "height_edge_m": (4.0, 12.0),
+        },
+    ),
+    (
+        "kampala",
+        "nairobi_centre",
+        "Kampala (FRK-151): red earth verges, mid-rise blocks, boda-boda motorbikes.",
+        "left",
+        {"arterial_width_m": 16.0, "local_width_m": 8.0},
+        {},
+        {
+            "built_probability_core": 0.8,
+            "built_probability_edge": 0.6,
+            "front_setback_m": 4.0,
+            "height_core_m": (12.0, 30.0),
+            "height_edge_m": (6.0, 16.0),
+        },
+    ),
+    (
+        "mandalay",
+        "nairobi_centre",
+        "Mandalay (FRK-151): wide dusty boulevards, motorbikes, mid-rise blocks.",
+        "right",
+        {"arterial_width_m": 22.0, "local_width_m": 9.0},
+        {},
+        {
+            "built_probability_core": 0.85,
+            "built_probability_edge": 0.6,
+            "front_setback_m": 5.0,
+            "height_core_m": (12.0, 28.0),
+            "height_edge_m": (5.0, 12.0),
+        },
+    ),
+)
+for _args in _CITY_VARIANTS:
+    BIOMES[_args[0]] = _city(*_args)
+
+
 def names() -> list[str]:
     return sorted(BIOMES)
 
