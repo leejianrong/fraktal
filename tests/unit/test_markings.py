@@ -30,6 +30,13 @@ def test_a_biome_without_a_style_gets_no_marks() -> None:
     assert markings.build([_road(0, 0, 100, 0, 10)], NONE, "dense_urban") == []
 
 
+def test_the_rural_highway_biomes_paint_dashed_lanes_without_kerbs_or_crossings() -> None:
+    for biome in ("river_plain", "arid_badlands"):
+        parts = markings.build([_road(0, 0, 200, 0, 11, "arterial")], NONE, biome)
+        assert _count(parts, "line-white") > 10, biome
+        assert _count(parts, "kerb") == 0 and _count(parts, "pavement") == 0, biome
+
+
 @pytest.fixture(autouse=True)
 def _bare_manila(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
     """Manila-Quezon without its pavement strip: these tests look at the kerb and road alone."""

@@ -76,6 +76,9 @@ STYLES: dict[str, Style] = {
     "jakarta": Style("dashed", True, True, 1.5),
     "kampala": Style("dashed", True, True, 1.5),
     "mandalay": Style("dashed", True, True, 1.5),
+    # Rural biomes with highways (FRK-189): painted lanes on the sealed roads, no kerbs or crossings
+    "river_plain": Style("dashed", False, False, 0.0),
+    "arid_badlands": Style("dashed", False, False, 0.0),
     "khartoum_city": Style(
         "none", False, True, 1.5
     ),  # faint markings; a worn pavement strip for people to walk on

@@ -337,7 +337,7 @@ BIOMES: dict[str, Biome] = {
             relief_m=14.0,
             aridity=0.35,
             water=WaterConfig(rivers=2, lakes=2),
-            highways=HighwayConfig(count=1),
+            highways=HighwayConfig(count=1, median_m=6.0),
             car_parks=CarParkConfig(count=3),
         ),
     ),

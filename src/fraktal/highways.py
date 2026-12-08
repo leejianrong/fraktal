@@ -1,8 +1,9 @@
-"""Highways and an interchange (FRK-189, first slice): a wide road across the tile with ramps.
+"""Highways and an interchange (FRK-189): a wide road across the tile with ramps.
 
-A highway is an ordinary ``arterial`` row, only wider, so lane markings, vehicles, traffic and the
-renderers treat it like any arterial. Where it crosses water the run is a bridge. At its first
-crossing with another arterial it gets a cloverleaf: four 270 degree loops, one in each quadrant.
+A highway is an ordinary ``arterial`` row, only wider (with ``median_m``, two rows side by side),
+so lane markings, vehicles, traffic and the renderers treat it like any arterial. Where it crosses
+water the run is a bridge. At its first crossing with another arterial it gets a cloverleaf: four
+270 degree loops, one in each quadrant.
 Randomness comes from the sub-streams ``highways:*`` only.
 """
 
@@ -31,6 +32,7 @@ class HighwayConfig:
     ramp_width_m: float = 9.0
     loop_radius_m: float = 42.0
     swing_m: float = 220.0  # sideways drift of the course from a straight line
+    median_m: float = 0.0  # gap between two carriageways, taken out of ``width_m``; 0 is one road
 
 
 def _course(side_m: float, seed: int, index: int, config: HighwayConfig) -> LineString:
@@ -50,6 +52,22 @@ def _course(side_m: float, seed: int, index: int, config: HighwayConfig) -> Line
         else np.column_stack([along, across])
     )
     return LineString(pts)
+
+
+def _carriageways(run: LineString, config: HighwayConfig) -> list[tuple[LineString, float]]:
+    """The road rows for one run: the run itself, or with a median two parallel carriageways."""
+    if config.median_m <= 0.0:
+        return [(run, config.width_m)]
+    width = (config.width_m - config.median_m) / 2.0
+    shift = (config.median_m + width) / 2.0
+    rows = []
+    for side in (1.0, -1.0):
+        line = run.offset_curve(side * shift)
+        if line.geom_type == "MultiLineString":  # a tight bend can split the offset
+            line = max(line.geoms, key=lambda g: g.length)
+        if line.geom_type == "LineString" and not line.is_empty:
+            rows.append((line, width))
+    return rows
 
 
 def _cloverleaf(
@@ -127,13 +145,15 @@ def add_highways(
                 continue
             lo, hi = (max(start - 1, 0), min(k + 1, len(pts))) if state[start] else (start, k)
             if hi - lo >= 2:
-                rows.append(
-                    {
-                        "geometry": LineString([(p.x, p.y) for p in pts[lo:hi]]),
-                        "provenance": PROVENANCE, "road_class": "arterial",
-                        "width_m": config.width_m, "bridge": 1.0 if state[start] else 0.0,
-                    }
-                )  # fmt: skip
+                run = LineString([(p.x, p.y) for p in pts[lo:hi]])
+                for geometry, width in _carriageways(run, config):
+                    rows.append(
+                        {
+                            "geometry": geometry,
+                            "provenance": PROVENANCE, "road_class": "arterial",
+                            "width_m": width, "bridge": 1.0 if state[start] else 0.0,
+                        }
+                    )  # fmt: skip
             start = k
         for _, other in arterials.iterrows():
             hit = line.intersection(other.geometry)
