@@ -65,6 +65,8 @@ MATERIALS: dict[str, tuple[tuple[float, float, float], float, float]] = {
     "cloth-brown": ((0.3, 0.2, 0.12), 0.9, 0.0),
     "cloth-grey": ((0.35, 0.35, 0.34), 0.9, 0.0),
     "cloth-red": ((0.5, 0.12, 0.1), 0.9, 0.0),
+    "hair-black": ((0.03, 0.025, 0.025), 0.8, 0.0),
+    "hair-brown": ((0.14, 0.08, 0.04), 0.8, 0.0),
 }
 
 
@@ -528,21 +530,45 @@ def rubbish_pile(seed: int) -> Prop:
 
 
 def pedestrian(seed: int) -> Prop:
-    """A standing person, built from boxes: legs, torso, arms and head, in a few clothes."""
+    """A standing person: round limbs, a neck, hair, a stride and a few outfits (trousers, shorts,
+    a long skirt), so a figure reads as a person and not a stack of boxes."""
     rng = substream(seed, "propgen.pedestrian")
-    height = float(rng.uniform(1.65, 1.95))
-    skin = _pick(rng, ["skin-dark", "skin-mid"])
+    height = float(rng.uniform(1.6, 1.92))
+    skin = _pick(rng, ["skin-dark", "skin-mid", "skin-mid"])
+    hair = _pick(rng, ["hair-black", "hair-black", "hair-brown", "cloth-white", "cloth-grey"])
     top = _pick(rng, ["cloth-white", "cloth-blue", "cloth-brown", "cloth-grey", "cloth-red"])
     bottom = _pick(rng, ["cloth-blue", "cloth-brown", "cloth-grey", "cloth-white"])
+    build = float(rng.uniform(0.9, 1.15))  # shoulder and hip width
     leg, torso, head = 0.47 * height, 0.31 * height, 0.13 * height
+    outfit = _pick(rng, ["trousers", "trousers", "shorts", "skirt"])
+    stride = float(rng.uniform(0.0, 0.2))  # one leg forward, the other back
     parts: list[Part] = []
     for sy in (-1, 1):
-        parts.append(box(bottom, (0, sy * 0.1, leg / 2), (0.15, 0.15, leg)))
-        parts.append(box(top, (0, sy * 0.27, leg + torso * 0.55), (0.11, 0.1, torso * 0.8)))
-        parts.append(box(skin, (0, sy * 0.27, leg + torso * 0.1), (0.1, 0.09, 0.1)))  # hands
-    parts.append(box(top, (0, 0, leg + torso / 2), (0.22, 0.4, torso)))
-    parts.append(box(skin, (0, 0, leg + torso + head / 2 + 0.03), (0.2, 0.18, head)))
-    if rng.random() < 0.4:  # a sack on the head or a bag on the back
+        x = sy * stride / 2
+        if outfit == "shorts":
+            knee = 0.45 * leg
+            parts.append(cylinder(bottom, (x, sy * 0.1, leg - knee / 2), 0.075, knee, sides=10))
+            parts.append(
+                cylinder(skin, (x, sy * 0.1, (leg - knee) / 2), 0.055, leg - knee, sides=10)
+            )
+        elif outfit != "skirt":
+            parts.append(cylinder(bottom, (x, sy * 0.1, leg / 2), 0.07, leg, sides=10))
+        else:  # shins below the hem
+            parts.append(cylinder(skin, (x, sy * 0.1, leg * 0.2), 0.05, leg * 0.4, sides=10))
+        parts.append(cylinder(top, (-x * 0.6, sy * 0.25 * build, leg + torso * 0.55), 0.045,
+                              torso * 0.8, sides=8))  # arm swings against the leg  # fmt: skip
+        parts.append(cylinder(skin, (-x * 0.6, sy * 0.25 * build, leg + torso * 0.1), 0.04, 0.12,
+                              sides=8))  # hand  # fmt: skip
+    if outfit == "skirt":
+        parts.append(cylinder(bottom, (0, 0, leg * 0.72), 0.2 * build, leg * 0.56, sides=14))
+    parts.append(cylinder(top, (0, 0, leg + torso / 2), 0.17 * build, torso, sides=14))
+    parts.append(
+        box(top, (0, 0, leg + torso * 0.93), (0.16, 0.42 * build, torso * 0.14))
+    )  # shoulders
+    parts.append(cylinder(skin, (0, 0, leg + torso + 0.03), 0.045, 0.08, sides=8))  # neck
+    parts.append(cylinder(skin, (0, 0, leg + torso + head / 2 + 0.05), 0.09, head, sides=12))
+    parts.append(cylinder(hair, (0, 0, leg + torso + head + 0.045), 0.095, head * 0.45, sides=12))
+    if rng.random() < 0.4:  # a sack on the back or a bag
         parts.append(box(_pick(rng, ["cloth-white", "tarp-orange", "paint-rust"]),
                          (-0.14, 0, leg + torso * 0.6), (0.14, 0.3, 0.3)))  # fmt: skip
     return Prop("pedestrian", seed, tuple(parts))
