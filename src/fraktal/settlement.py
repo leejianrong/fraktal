@@ -320,14 +320,6 @@ def _draw_shape(seed: int, parcel_id: str, config: BuildingConfig) -> Shape:
     return shape
 
 
-def _footprint(
-    parcel: Polygon, config: BuildingConfig, width_share: float, depth_share: float
-) -> Polygon | None:
-    """A rectangle inside the parcel, set back from the road and the neighbours."""
-    parts = _footprint_parts(parcel, config, width_share, depth_share, Shape())
-    return None if parts is None else parts[0]
-
-
 def _footprint_parts(
     parcel: Polygon, config: BuildingConfig, width_share: float, depth_share: float, shape: Shape
 ) -> tuple[Polygon, Polygon | None] | None:
