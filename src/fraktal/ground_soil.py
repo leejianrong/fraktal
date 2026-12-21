@@ -356,9 +356,7 @@ SHORE_BLUR_M = 14.0  # width over which the depth colour and the wet band fade
 RIPPLE_M = 7.0
 
 
-def water_look(
-    ground: Any, water: Any, gsd_m: float, blur: Any, ripple: Any, tide: bool = True
-) -> Any:
+def water_look(ground: Any, water: Any, gsd_m: float, blur: Any, ripple: Any) -> Any:
     """``ground`` with open water shaded by depth, a foam line at the shore and wet sand beside it.
 
     ``water`` marks the water cells. ``blur(image, sigma_px)`` is a Gaussian-like blur and
