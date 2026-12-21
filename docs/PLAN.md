@@ -78,7 +78,7 @@ Under the surface is a shared world model (terrain, water, land cover, roads, bu
 | `fraktal ingest --region` | CLI command | S2, writes real layers |
 | `fraktal generate --seed --config` | CLI command | S1, S3, writes world |
 | `fraktal render --world --sensor` | CLI command | S4, S5, writes tiles + masks |
-| `fraktal package --render` | CLI command | S6, writes dataset |
+| `fraktal package --render` | CLI command | S6, writes dataset (not built yet) |
 | `fraktal benchmark --dataset` | CLI command | S7, writes report |
 | `fraktal inspect <id>` | CLI command | reads world, dataset, or report as JSON |
 | Config files (YAML, schema-checked) | config | all commands |

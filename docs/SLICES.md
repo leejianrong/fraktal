@@ -176,7 +176,7 @@ Turn generation into something a customer can buy, and prove it scales.
 4. Scale-out: run the same CLI on a RunPod pod for a 100 km² batch; record cost and throughput.
 5. Python API parity with the CLI.
 
-**Demo:** `fraktal package` produces a catalog that opens in QGIS and loads into a PyTorch dataset in a ten-line script; show the dataset card and the RunPod run's cost per km².
+**Demo (not built yet, FRK-193):** `fraktal package` produces a catalog that opens in QGIS and loads into a PyTorch dataset in a ten-line script; show the dataset card and the RunPod run's cost per km².
 
 **Rests on assumptions:** Q7 (licences). If OSM obligations make sale impractical, fall back to WorldCover/DEM-only skeletons with procedural buildings.
 
