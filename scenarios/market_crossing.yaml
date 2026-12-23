@@ -1,0 +1,13 @@
+# Groups of people on the footpaths, and the first group sent to the footpath corner nearest the middle
+# of the tile that it can walk to (a ten-minute walk, with waits at the kerb).
+#   fraktal sim-scenario WORLD scenarios/market_crossing.yaml --out /tmp/market
+scenario: market_crossing_v1
+description: Families walk to the market while traffic passes; the first group is sent to the centre.
+duration_s: 600
+seed: 5
+world: {size_m: 500}
+traffic: {cars_per_km: 25}
+people: {per_km: 50, group_share: 0.4, group_size: [2, 5]}
+events:
+  - {at_s: 5, kind: group_goal, group: group-0000}
+metrics: [mean_speed, stopped_car_seconds, crossings_completed, groups_arrived]

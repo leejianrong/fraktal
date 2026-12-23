@@ -721,6 +721,42 @@ def _sim_replay_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--from-tick", type=int, help="start from the checkpoint at this tick")
 
 
+def _sim_scenario(args: argparse.Namespace) -> Result:
+    import json
+
+    from fraktal import scenario as scenarios
+
+    try:
+        spec = scenarios.load(args.scenario)
+        if args.world_center is None and spec.center is None:
+            center = json.loads((args.world / "world.json").read_text())["center_lonlat"]
+        else:
+            center = args.world_center or spec.center
+        graph, crossings, config, meta = _sim_setup(
+            argparse.Namespace(
+                world=args.world, center=center, size_m=spec.size_m, cars_per_km=spec.cars_per_km,
+                drive_side=None, duration_s=spec.duration_s, people_per_km=spec.people_per_km,
+                group_share=spec.group_share, group_size=spec.group_size,
+            )
+        )  # fmt: skip
+        done = scenarios.run(spec, graph, config, args.out, crossings, meta)
+    except (OSError, ValueError, KeyError) as err:
+        raise CliError(ExitCode.FAILURE, "sim_scenario_failed", str(err)) from err
+    info = {"out": str(args.out), "scenario": spec.name, "scenario_sha256": spec.sha256,
+            "ticks": done["run"]["ticks"], "sim_sha256": done["run"]["sim_sha256"],
+            "metrics": done["metrics"]}  # fmt: skip
+    shown = ", ".join(f"{k} {v:g}" for k, v in done["metrics"].items())
+    return Result(info, f"{spec.name}: {info['ticks']} ticks; {shown}")
+
+
+def _sim_scenario_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("world", type=Path, help="a world directory (from `fraktal generate`)")
+    parser.add_argument("scenario", type=Path, help="a scenario YAML file (see scenarios/)")
+    parser.add_argument("--out", type=Path, required=True, help="run directory to write")
+    parser.add_argument("--world-center", type=float, nargs=2, metavar=("LON", "LAT"),
+                        help="default: the scenario's, else the world's centre")  # fmt: skip
+
+
 def _sim_bake(args: argparse.Namespace) -> Result:
     import json
 
@@ -1515,6 +1551,7 @@ ARGS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "sim-serve": _sim_serve_args,
     "sim-replay": _sim_replay_args,
     "sim-bake": _sim_bake_args,
+    "sim-scenario": _sim_scenario_args,
     "demo": _demo_args,
     "scene": _scene_args,
     "review": _review_args,
@@ -1542,6 +1579,7 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "sim-run": ("Run the stepped car simulation and write a run directory", _sim_run),
     "sim-serve": ("Serve a live simulation session over WebSocket", _sim_serve),
     "sim-replay": ("Replay a run from its logs and check its hash", _sim_replay),
+    "sim-scenario": ("Run a scenario file to a run directory and a metrics file", _sim_scenario),
     "sim-bake": ("Bake a run to renderer track files (agents.json, people.json)", _sim_bake),
     "demo": ("Write a one-file browser demo you can drive around in", _demo),
     "scene": ("Export a tile for the Godot viewer (no Blender)", _scene),

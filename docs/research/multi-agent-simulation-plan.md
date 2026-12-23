@@ -416,9 +416,9 @@ chosen in index order from hashes of the run key, so a seed always makes the sam
 - **Goal.** `{"kind": "group_goal", "group": "group-0003", "x": ., "y": .}` sends the leader to the
   footpath corner nearest the point (within 60 m); at each corner it takes the arc that is shortest to
   it (a Dijkstra table per goal, rebuilt when the set of goals changes), crossing only at zebras, and
-  it stands on arrival. A goal on the other side of a road with no zebra between is unreachable: the
-  leader then wanders as before. The footpath network is cut by every road, so which corners can
-  reach each other is a property of the zebras.
+  it stands on arrival. The footpath network is cut by every road, so which corners can reach each
+  other is a property of the zebras: a goal the group cannot walk to is refused ("a road with no
+  crossing is between them"), not left to wander.
 - **Labels.** `Tracks.attrs` carries `group` ("group-0003", or "" alone) and `role` (`leader`,
   `member`, `walker`) per person: they are in the baked `people.json` and on each entry of
   `tracks.json`. Cars have none yet.
@@ -430,6 +430,34 @@ chosen in index order from hashes of the run key, so a seed always makes the sam
 - **Not yet.** Groups cannot form or dissolve during a run (`join` and `leave` come with the model
   backend), drivers have no groups, and members ignore random stops of their own (they stop with the
   leader).
+
+## Status after FRK-200 (2026-12-23): scenario files
+
+`fraktal sim-scenario WORLD FILE.yaml --out RUN` reads a scenario (`fraktal.scenario`), runs it as an
+ordinary run directory and writes `metrics.json` beside `run.json`. Two examples are in `scenarios/`:
+`road_closure.yaml` and `market_crossing.yaml`.
+
+- **The file** has a name, `duration_s`, `seed`, `world` (`size_m`, optional `center`), `traffic`,
+  `people` (density, group share and size), `events` and `metrics`. It is read into frozen dataclasses
+  and any mistake is rejected naming the key: `events[1].group: no such group 'group-0007'`,
+  `world.size: unknown key (did you mean 'size_m'?)`, `duration_s: -5 is outside 1.0 to 7200.0`. The
+  hash in `run.json` (`meta.scenario_sha256`) is of the validated values, so reordering keys does not
+  change it. Needs PyYAML (MIT), added to the `sim` group.
+- **Events are commands.** `road_closure` (the road nearest `x, y`, default the tile's centre; `for_s`
+  reopens it), `speed_factor`, `group_goal` (default: the corner nearest the centre the group can
+  reach) and `scripted_avatar` become tick-stamped entries in `commands.jsonl`, checked before any
+  file is written. So a scenario run replays to its hash and needs no scenario code to replay.
+- **Road closures are new in the world.** A closure is a barrier across the road (`World.barriers`,
+  hashed and checkpointed) that cars stop short of from both sides, by the same code as a car
+  yielding at a busy zebra; cars past it carry on. Commands `road_close` and `road_open`.
+- **Metrics:** `mean_speed`, `stopped_car_seconds` (the delay), `max_stopped_cars` (the queue),
+  `crossings_completed` and `groups_arrived`. On the synthetic arterial a one-minute closure raises
+  the stopped car-seconds and the queue as the card requires (a test); on a generated Manila tile the
+  shipped closure scenario gives 222.6 stopped car-seconds and up to 6 cars stopped, against 20.7 and
+  2 without it.
+- **Not yet.** Conditional events (`when: ...`), populations by archetype, schedules, spawn and
+  despawn, LLM avatars and the `llm_budget` key (slice 8 onward). Unknown keys are errors, so a file
+  written for a later slice fails loudly rather than being half-run.
 
 ## Risks
 

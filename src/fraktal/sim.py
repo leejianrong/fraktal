@@ -43,6 +43,7 @@ PEOPLE_STATE = (  # what a step changes about people: hashed, checkpointed, rest
 TRAIL_ARCS = 24  # arcs a group leader remembers: far more than a formation is long
 GAP_M, ROW_M, LATERAL_M = 1.0, 1.2, 0.7  # a group's formation: first row, row spacing, half width
 MAX_GOAL_M = 60.0  # a group goal must be this close to a footpath corner
+MAX_CLOSE_M = 30.0  # a road closure is placed on the nearest road within this
 
 
 @dataclass(frozen=True)
@@ -114,6 +115,10 @@ class World:
         self._patience = self.config.patience_s * (1.0 + self.config.patience_jitter * jitter)
         self.crossings = list(crossings)
         self.avatar = np.zeros((0, 4))  # x, y, heading, speed of the player's car, if there is one
+        self.barriers = np.zeros(
+            (0, 6)
+        )  # closed roads: x, y, tx, ty, half width, depth (as zebras)
+        self._graph = graph
         self._init_people(graph, n)
         self._init_groups()
         self.tick = 0
@@ -225,7 +230,6 @@ class World:
         cars move (stopping for anyone now standing on a crossing)."""
         tc = self.config.traffic
         for _ in range(n):
-            busy = None
             if self.net is not None:
                 x, y, heading = self.car_positions()
                 av = self.avatar  # people look for a gap in the player's car too
@@ -242,12 +246,11 @@ class World:
                     stops_per_min=self.config.stops_per_min, stop_s=self.config.stop_s,
                     assertive_s=self.config.assertive_s,
                 )  # fmt: skip
-                busy = self._busy_crossings()
             simstep.step_cars(
                 self.s, self.v, self.waited, self._patience, self.factor,
                 self._off, self._rxy, self._rhead, self._rprof, self._rrank, self._lens,
                 ds=GRID_M, dt=SIM_DT, accel=tc.max_accel, comfort_brake=tc.comfort_brake,
-                max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m, busy=busy,
+                max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m, busy=self._busy(),
                 avatar=self.avatar,
             )  # fmt: skip
             self.tick += 1
@@ -260,6 +263,7 @@ class World:
             for name in PEOPLE_STATE:
                 h.update(getattr(self, name).tobytes())
             h.update(self.avatar.tobytes())
+            h.update(self.barriers.tobytes())
             self._chain = h.digest()
 
     def speed_factor(self, car: str, value: float) -> None:
@@ -294,17 +298,8 @@ class World:
     def group_goal(self, group: str, x: float, y: float) -> None:
         """Command: the group's leader heads for the footpath corner nearest ``(x, y)``, and the
         group stays there (members stay in formation behind). Another goal replaces it."""
-        if not np.isfinite([x, y]).all():
-            raise AgentError("a goal must be finite")
-        try:
-            leader = self.group_leader[self.group_ids.index(group)]
-        except ValueError:
-            raise AgentError(f"no such group: {group}") from None
-        assert self.net is not None
-        node, away = self.net.nearest_node(x, y)
-        if away > MAX_GOAL_M:
-            raise AgentError(f"no footpath corner within {MAX_GOAL_M:g} m of ({x:g}, {y:g})")
-        self.p_goal[leader] = node
+        node = self.check_goal_point(group, x, y)
+        self.p_goal[self._leader(group)] = node
 
     def people_attributes(self) -> dict[str, list[str]]:
         """Each person's group ("" if alone) and role (leader, member or walker): track labels."""
@@ -346,6 +341,109 @@ class World:
             return None
         ks = np.unique(self.net.arc_cross[self.p_arc[on]])
         return tuple(a[ks] for a in self._zebras)
+
+    def _busy(self) -> tuple[np.ndarray[Any, Any], ...] | None:
+        """Everything cars stop short of right now: busy crossings and closed roads."""
+        crossings = self._busy_crossings() if self.net is not None else None
+        if not len(self.barriers):
+            return crossings
+        closed = tuple(np.ascontiguousarray(self.barriers[:, j]) for j in range(6))
+        if crossings is None:
+            return closed
+        return tuple(np.concatenate([a, b]) for a, b in zip(crossings, closed, strict=True))
+
+    def _nearest_road(self, x: float, y: float) -> tuple[np.ndarray[Any, Any], float, float]:
+        """The closest point of any road to ``(x, y)``: ``(point and tangent, distance, width)``."""
+        best: tuple[float, np.ndarray[Any, Any], float] | None = None
+        for e in self._graph.edges:
+            a, b = e.coords[:-1], e.coords[1:]
+            d = b - a
+            length2 = np.maximum((d * d).sum(axis=1), 1e-12)
+            w = np.clip(((x - a[:, 0]) * d[:, 0] + (y - a[:, 1]) * d[:, 1]) / length2, 0.0, 1.0)
+            p = a + d * w[:, None]
+            dist = np.hypot(p[:, 0] - x, p[:, 1] - y)
+            k = int(np.argmin(dist))
+            if best is None or dist[k] < best[0]:
+                t = d[k] / np.sqrt(length2[k])
+                best = (float(dist[k]), np.array([p[k, 0], p[k, 1], t[0], t[1]]), e.width_m)
+        if best is None:
+            raise AgentError("the world has no roads")
+        return best[1], best[0], best[2]
+
+    def road_point_near(self, x: float, y: float) -> tuple[float, float]:
+        """The point of a road closest to ``(x, y)``, however far."""
+        at = self._nearest_road(x, y)[0]
+        return float(at[0]), float(at[1])
+
+    def _leader(self, group: str) -> int:
+        try:
+            return self.group_leader[self.group_ids.index(group)]
+        except ValueError:
+            raise AgentError(f"no such group: {group}") from None
+
+    def corner_near(self, group: str, x: float, y: float) -> tuple[float, float]:
+        """The footpath corner closest to ``(x, y)`` that ``group`` can walk to, however far."""
+        if self.net is None:
+            raise AgentError("there are no people")
+        here = int(self.net.arc_to[self.p_arc[self._leader(group)]])
+        reach = np.flatnonzero(np.isfinite(self.net.distances_to(here)))
+        xy = self.net.node_xy[reach]
+        node = reach[int(np.argmin(np.hypot(xy[:, 0] - x, xy[:, 1] - y)))]
+        return float(self.net.node_xy[node][0]), float(self.net.node_xy[node][1])
+
+    def check_closure_point(self, x: float, y: float) -> None:
+        """Raise ``AgentError`` unless a road lies within ``MAX_CLOSE_M`` of ``(x, y)``."""
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a closure point must be finite")
+        away = self._nearest_road(x, y)[1]
+        if away > MAX_CLOSE_M:
+            raise AgentError(f"no road within {MAX_CLOSE_M:g} m of ({x:g}, {y:g})")
+
+    def check_goal_point(self, group: str, x: float, y: float) -> int:
+        """The goal node for ``group`` at ``(x, y)``, or ``AgentError`` if there is none: a footpath
+        corner within ``MAX_GOAL_M``, that the group can walk to (roads cut the footpaths; only
+        zebras join the two sides)."""
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a goal must be finite")
+        leader = self._leader(group)
+        if self.net is None:
+            raise AgentError("there are no people")
+        node, away = self.net.nearest_node(x, y)
+        if away > MAX_GOAL_M:
+            raise AgentError(f"no footpath corner within {MAX_GOAL_M:g} m of ({x:g}, {y:g})")
+        if not np.isfinite(self.net.distances_to(node)[self.net.arc_to[self.p_arc[leader]]]):
+            raise AgentError(
+                f"{group} cannot walk to ({x:g}, {y:g}): a road with no crossing is between them"
+            )
+        return node
+
+    def close_road(self, x: float, y: float) -> None:
+        """Command: close the road nearest ``(x, y)`` across its width, at its nearest point.
+
+        Cars stop short of the barrier from either side (cars already past it carry on); people
+        are not affected. Within ``MAX_CLOSE_M`` of a road, and not on an existing closure.
+        """
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a closure point must be finite")
+        at, away, width = self._nearest_road(x, y)
+        if away > MAX_CLOSE_M:
+            raise AgentError(f"no road within {MAX_CLOSE_M:g} m of ({x:g}, {y:g})")
+        if len(self.barriers) and np.hypot(*(self.barriers[:, :2] - at[:2]).T).min() < 2.0:
+            raise AgentError(f"the road near ({x:g}, {y:g}) is already closed")
+        row = np.array([[at[0], at[1], at[2], at[3], width / 2.0 + 0.5, 0.0]])
+        self.barriers = np.vstack([self.barriers, row])
+
+    def open_road(self, x: float, y: float) -> None:
+        """Command: reopen the closure nearest ``(x, y)`` (within ``MAX_CLOSE_M``)."""
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a closure point must be finite")
+        if not len(self.barriers):
+            raise AgentError("no road is closed")
+        d = np.hypot(self.barriers[:, 0] - x, self.barriers[:, 1] - y)
+        k = int(np.argmin(d))
+        if d[k] > MAX_CLOSE_M:
+            raise AgentError(f"no closure within {MAX_CLOSE_M:g} m of ({x:g}, {y:g})")
+        self.barriers = np.delete(self.barriers, k, axis=0)
 
     def people_snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
         """Position, heading and speed (0 while standing) of every person now."""
@@ -389,6 +487,7 @@ class World:
             "p_trail_arc": self.p_trail_arc.copy(),
             "p_trail_d0": self.p_trail_d0.copy(),
             "avatar": self.avatar.copy(),
+            "barriers": self.barriers.copy(),
         }
 
     def restore(self, state: dict[str, Any]) -> None:
@@ -401,6 +500,7 @@ class World:
             getattr(self, name)[:] = state[name]
         self._goal_set = ()  # the goal tables follow ``p_goal``
         self.avatar = np.array(state["avatar"], dtype="float64").reshape(-1, 4)
+        self.barriers = np.array(state["barriers"], dtype="float64").reshape(-1, 6)
 
 
 __all__ = ["PURPOSE_PATIENCE", "SimConfig", "World", "run_key"]

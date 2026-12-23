@@ -33,11 +33,11 @@ from fraktal.log import emit
 from fraktal.markings import Zebra
 from fraktal.sim import PEOPLE_STATE, SimConfig, World
 
-COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off", "group_goal")
+COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off", "group_goal", "road_close", "road_open")
 FIELDS = ("x", "y", "heading", "speed")
 AVATAR = "player"  # the one avatar a session has: a car driven from outside
 FORMAT = "fraktal-run-1"
-CHECKPOINT_ARRAYS = ("s", "v", "waited", "factor", *PEOPLE_STATE, "avatar")
+CHECKPOINT_ARRAYS = ("s", "v", "waited", "factor", *PEOPLE_STATE, "avatar", "barriers")
 
 
 class RunError(ValueError):
@@ -48,7 +48,8 @@ class RunError(ValueError):
 class Command:
     """A live input. ``speed_factor`` slows or holds one car (``value``); ``avatar`` puts the
     player's car at ``pose`` (x, y, heading, speed); ``avatar_off`` takes it away; ``group_goal``
-    sends a group (named in ``car``) to ``pose[:2]``."""
+    sends a group (named in ``car``) to ``pose[:2]``; ``road_close`` and ``road_open`` shut and
+    reopen the road nearest ``pose[:2]``."""
 
     tick: int  # acts on the step from this tick to the next
     kind: str
@@ -62,6 +63,8 @@ class Command:
             return {**base, "value": self.value}
         if self.kind == "avatar" and self.pose is not None:
             return {**base, **dict(zip(("x", "y", "heading", "speed"), self.pose, strict=True))}
+        if self.kind in ("road_close", "road_open") and self.pose is not None:
+            return {"tick": self.tick, "kind": self.kind, "x": self.pose[0], "y": self.pose[1]}
         if self.kind == "group_goal" and self.pose is not None:
             return {"tick": self.tick, "kind": self.kind, "group": self.car,
                     "x": self.pose[0], "y": self.pose[1]}  # fmt: skip
@@ -91,6 +94,11 @@ def parse_command(
         tick, kind = int(raw["tick"]), str(raw["kind"])
         if kind not in COMMAND_KINDS:
             raise RunError(f"{where}: unknown kind {kind!r}")
+        if kind in ("road_close", "road_open"):
+            spot = (float(raw["x"]), float(raw["y"]))
+            if not all(math.isfinite(v) for v in spot):
+                raise RunError(f"{where}: a closure point must be finite")
+            return Command(tick, kind, "road", pose=(spot[0], spot[1], 0.0, 0.0))
         if kind == "group_goal":
             group = str(raw["group"])
             if group not in groups:
@@ -185,6 +193,10 @@ def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
                 world.set_avatar(*c.pose)
             elif c.kind == "group_goal" and c.pose is not None:
                 world.group_goal(c.car, c.pose[0], c.pose[1])
+            elif c.kind == "road_close" and c.pose is not None:
+                world.close_road(c.pose[0], c.pose[1])
+            elif c.kind == "road_open" and c.pose is not None:
+                world.open_road(c.pose[0], c.pose[1])
             else:
                 world.clear_avatar()
         except ValueError as err:

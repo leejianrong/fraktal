@@ -143,9 +143,12 @@ def test_a_group_of_five_reaches_its_goal_within_a_formation_tolerance() -> None
 
 
 def test_group_state_replays_and_resumes_from_a_checkpoint(tmp_path: Path) -> None:
+    probe = _world()  # goals each group can walk to: the corner nearest a far point
+    first = probe.corner_near("group-0000", 590.0, 262.0)
+    second = probe.corner_near("group-0001", 10.0, 238.0)
     commands = [
-        simrun.Command(10, "group_goal", "group-0000", pose=(590.0, 262.0, 0.0, 0.0)),
-        simrun.Command(400, "group_goal", "group-0001", pose=(10.0, 238.0, 0.0, 0.0)),
+        simrun.Command(10, "group_goal", "group-0000", pose=(*first, 0.0, 0.0)),
+        simrun.Command(400, "group_goal", "group-0001", pose=(*second, 0.0, 0.0)),
     ]
     record = simrun.run(
         GRAPH, 9, CONFIG, 900, tmp_path / "r", commands=commands, crossings=[ZEBRA],
@@ -153,7 +156,7 @@ def test_group_state_replays_and_resumes_from_a_checkpoint(tmp_path: Path) -> No
     )  # fmt: skip
     lines = [json.loads(x) for x in (tmp_path / "r" / "commands.jsonl").read_text().splitlines()]
     assert lines[0] == {"tick": 10, "kind": "group_goal", "group": "group-0000",
-                        "x": 590.0, "y": 262.0}  # fmt: skip
+                        "x": first[0], "y": first[1]}  # fmt: skip
     assert (
         simrun.replay(GRAPH, tmp_path / "r", crossings=[ZEBRA])["sim_sha256"]
         == record["sim_sha256"]
@@ -180,6 +183,14 @@ def test_bad_group_commands_are_named(tmp_path: Path) -> None:
         w.group_goal("group-0099", 0.0, 0.0)
     with pytest.raises(AgentError, match="within"):
         w.group_goal("group-0000", 3000.0, 3000.0)
+    now = w.people_snapshot()  # east of the junction no zebra joins the two sides of the arterial
+    east = [k for k, lead in enumerate(w.group_leader)
+            if now["x"][lead] > 320.0 and abs(now["y"][lead] - 250.0) < 10.0]  # fmt: skip
+    assert east, "this seed should put a group on the east footpaths"
+    lead = w.group_leader[east[0]]
+    across = 242.0 if now["y"][lead] > 250.0 else 258.0
+    with pytest.raises(AgentError, match="cannot walk"):
+        w.group_goal(w.group_ids[east[0]], 590.0, across)
     with pytest.raises(AgentError, match="group_share"):
         _world(sim.SimConfig(people_per_km=10.0, group_share=1.5))
 
