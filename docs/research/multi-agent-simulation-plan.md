@@ -496,6 +496,36 @@ ordinary run directory and writes `metrics.json` beside `run.json`. Two examples
   record, replay and live modes. Cars and drones have no model agents. The default scripted policy
   is deliberately simple.
 
+## Status after FRK-202 (2026-12-23): the semula backend
+
+`fraktal.semula_model.SemulaModel` is a `mind.Model` over semula's OpenAI-compatible
+`/v1/projects/<project>/chat/completions` (standard library only; `SEMULA_URL` picks the server,
+`SEMULA_API_KEY` is read from the environment and never written). Select it in a scenario with
+`mind: {model: semula, semula: {project: fraktal, batch: 25}}`.
+
+- **Record** (semula in record mode): the first time a prompt is seen the call is parked until a Haiku
+  subagent answers it over semula's MCP or CLI; the answer is stored. **Replay** (semula in replay
+  mode): the same scenario reruns with no agent and gets the same answers, so the same
+  `decisions.jsonl` and `sim_sha256`. The hosted demo can use either semula replay or the run's own
+  `decisions.jsonl`, which needs no server at all.
+- **Unrecorded prompt**: semula answers 424, the client raises `ModelUnavailable`, and the walker stays
+  on its rules (`continue`); the decision is logged with `no answer: nothing recorded for this prompt`
+  and counts in `model_fallbacks`. Nothing is invented.
+- **Batching**: a chunk of up to `batch` observations is one request (the prompt numbers them and the
+  answer is a JSON list of the same length); a wrong-length list counts as no answer for each. Because a
+  batch needs walkers asked on the same tick, a semula scenario does not stagger its timers (the
+  scripted model does). The budget still counts per observation, so a 25-walker crowd needs
+  `calls_per_s` of at least 25 to be served in one tick.
+- Checked against fake servers (record, replay, 424, 404, unreachable, key header). Checked once against
+  a real semula 0.8.0 in replay mode: the project has to exist (an unknown project is HTTP 404), which
+  the error now says. Not yet run: a real record session with a Haiku subagent answering (that needs
+  a person to start the answerer loop; see below).
+
+To record a scenario: start semula in record mode (`uv run semula serve` in the semula repo, `SEMULA_MODE=record`),
+create the project (`POST /api/v1/projects {"id": "fraktal"}`), run `fraktal sim-scenario` with a `model: semula`
+scenario, and have a coding agent answer the parked calls (`semula pending`, `semula answer`). Then
+switch the project to replay.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

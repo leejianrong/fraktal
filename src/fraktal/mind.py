@@ -277,9 +277,16 @@ def render(obs: dict[str, Any]) -> str:
 # ---- models ------------------------------------------------------------------------------------
 
 
-class Model(Protocol):
+class Model(Protocol):  # a model may also have ``decide_batch`` (``BatchModel``)
     def decide(self, obs: dict[str, Any], prompt: str) -> str:
         """Answer ``prompt`` (the rendering of ``obs``) with a JSON action, as text."""
+
+
+class BatchModel(Protocol):
+    """A model that can answer many observations in one request (``SemulaModel``)."""
+
+    def decide_batch(self, items: Sequence[tuple[dict[str, Any], str]]) -> list[str | Exception]:
+        """One answer per ``(obs, prompt)``, or the exception that says why there is none."""
 
 
 class ScriptedModel:
@@ -321,6 +328,7 @@ class MindConfig:
     blocked_s: float = 5.0  # also asks when kept waiting at a kerb this long
     calls_per_s: float = 2.0  # the refill of the call budget, per sim-second
     total_calls: int = 100  # the most calls a run makes
+    stagger: bool = True  # spread the timers over the period; off asks everyone on the same tick
 
 
 class Mind:
@@ -355,26 +363,41 @@ class Mind:
             since = world.tick - self._last_asked.get(agent, -(10**9))
             if kerb and since >= self._period // 2:
                 self._pending[agent] = (P_BLOCKED, "blocked")
-            elif (world.tick + n * 7) % self._period == 0:  # spread: not all on the same tick
+            elif (world.tick + (n * 7 if self.config.stagger else 0)) % self._period == 0:
                 self._pending[agent] = (P_TIMER, "timer")
+
+    def _one(self, obs: dict[str, Any], prompt: str) -> str | Exception:
+        try:
+            return self.model.decide(obs, prompt)
+        except RuntimeError as err:  # a backend with nothing to say (``ModelUnavailable``)
+            return err
 
     def issue(self, world: World) -> list[Decision]:
         """Ask the model for whoever is due and the budget allows; call once a tick, before it."""
         cfg = self.config
         self._tokens = min(self._burst, self._tokens + cfg.calls_per_s * SIM_DT)
         self._due(world)
-        out: list[Decision] = []
+        chosen: list[tuple[str, str]] = []  # (agent, reason), by priority, within the budget
         for agent, (_, reason) in sorted(self._pending.items(), key=lambda kv: (kv[1][0], kv[0])):
             if self.calls >= cfg.total_calls or self._tokens < 1.0:
                 break
             self._tokens -= 1.0
             self.calls += 1
-            obs = observe(world, agent, self.memory[agent])
-            prompt = render(obs)
-            digest = hashlib.sha256(prompt.encode()).hexdigest()
-            raw = self.model.decide(obs, prompt)
+            chosen.append((agent, reason))
+        asked = [(observe(world, a, self.memory[a]), a) for a, _ in chosen]
+        items = [(obs, render(obs)) for obs, _ in asked]
+        answers: list[str | Exception]
+        if hasattr(self.model, "decide_batch"):
+            answers = self.model.decide_batch(items)
+        else:
+            answers = [self._one(obs, prompt) for obs, prompt in items]
+        out: list[Decision] = []
+        for (agent, reason), (_, prompt), got in zip(chosen, items, answers, strict=True):
+            raw = got if isinstance(got, str) else ""
             action, why = Action(), ""
             try:
+                if isinstance(got, Exception):
+                    raise ActionError(f"no answer: {got}")
                 action = parse_action(raw)
                 check_action(world, agent, action)
             except (ActionError, AgentError) as err:
@@ -382,6 +405,7 @@ class Mind:
                 self.fallbacks += 1
             if action.kind == "note":
                 self.memory[agent] = action.text
+            digest = hashlib.sha256(prompt.encode()).hexdigest()
             out.append(Decision(world.tick, world.tick + cfg.latency_ticks, agent, reason, digest,
                                 raw[:RAW_MAX], action, why))  # fmt: skip
             self._last_asked[agent] = world.tick
@@ -395,6 +419,7 @@ class Mind:
 
 
 __all__ = [
-    "ACTIONS", "Action", "ActionError", "Decision", "Mind", "MindConfig", "Model", "ScriptedModel",
+    "ACTIONS", "Action", "ActionError", "BatchModel", "Decision", "Mind", "MindConfig", "Model",
+    "ScriptedModel",
     "apply_action", "check_action", "default_policy", "observe", "parse_action", "render",
 ]  # fmt: skip
