@@ -17,6 +17,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import math
 from collections import defaultdict
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -32,9 +33,12 @@ from fraktal.log import emit
 from fraktal.markings import Zebra
 from fraktal.sim import SimConfig, World
 
-COMMAND_KINDS = ("speed_factor",)
+COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off")
+AVATAR = "player"  # the one avatar a session has: a car driven from outside
 FORMAT = "fraktal-run-1"
-CHECKPOINT_ARRAYS = ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop", "p_next", "p_wait")
+CHECKPOINT_ARRAYS = (
+    "s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop", "p_next", "p_wait", "avatar"
+)  # fmt: skip
 
 
 class RunError(ValueError):
@@ -43,13 +47,22 @@ class RunError(ValueError):
 
 @dataclass(frozen=True)
 class Command:
+    """A live input. ``speed_factor`` slows or holds one car (``value``); ``avatar`` puts the
+    player's car at ``pose`` (x, y, heading, speed); ``avatar_off`` takes it away."""
+
     tick: int  # acts on the step from this tick to the next
     kind: str
-    car: str
-    value: float
+    car: str  # the car it is for, or ``AVATAR``
+    value: float = 0.0
+    pose: tuple[float, float, float, float] | None = None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"tick": self.tick, "kind": self.kind, "car": self.car, "value": self.value}
+        base: dict[str, Any] = {"tick": self.tick, "kind": self.kind, "car": self.car}
+        if self.kind == "speed_factor":
+            return {**base, "value": self.value}
+        if self.kind == "avatar" and self.pose is not None:
+            return {**base, **dict(zip(("x", "y", "heading", "speed"), self.pose, strict=True))}
+        return base
 
 
 def graph_sha256(graph: Graph) -> str:
@@ -67,6 +80,33 @@ def crossings_sha256(crossings: Sequence[Zebra]) -> str:
     return hashlib.sha256(repr([dataclasses.astuple(z) for z in crossings]).encode()).hexdigest()
 
 
+def parse_command(raw: Any, ids: set[str], where: str) -> Command:
+    """One command from its JSON object, checked for kind, target and values."""
+    try:
+        tick, kind, car = int(raw["tick"]), str(raw["kind"]), str(raw["car"])
+        if kind not in COMMAND_KINDS:
+            raise RunError(f"{where}: unknown kind {kind!r}")
+        if kind == "speed_factor":
+            if car not in ids:
+                raise RunError(f"{where}: no such car {car!r}")
+            value = float(raw["value"])
+            if not 0.0 <= value <= 1.5:
+                raise RunError(f"{where}: speed factor {value} is outside 0 to 1.5")
+            return Command(tick, kind, car, value)
+        if car != AVATAR:
+            raise RunError(f"{where}: the avatar is called {AVATAR!r}, not {car!r}")
+        if kind == "avatar_off":
+            return Command(tick, kind, car)
+        pose = (float(raw["x"]), float(raw["y"]), float(raw["heading"]), float(raw["speed"]))
+        if not (all(math.isfinite(v) for v in pose) and 0.0 <= pose[3] < 100.0):
+            raise RunError(f"{where}: avatar pose must be finite, speed from 0 to 100 m/s")
+        return Command(tick, kind, car, pose=pose)
+    except (ValueError, KeyError, TypeError) as err:
+        if isinstance(err, RunError):
+            raise
+        raise RunError(f"{where}: not a command ({err})") from err
+
+
 def parse_commands(
     text: str, ids: list[str], ticks: int, source: str = "commands"
 ) -> list[Command]:
@@ -79,32 +119,26 @@ def parse_commands(
         where = f"{source}:{number}"
         try:
             raw = json.loads(line)
-            tick, kind, car, value = (
-                int(raw["tick"]),
-                str(raw["kind"]),
-                str(raw["car"]),
-                float(raw["value"]),
-            )
-        except (ValueError, KeyError, TypeError) as err:
+        except ValueError as err:
             raise RunError(f"{where}: not a command ({err})") from err
-        if kind not in COMMAND_KINDS:
-            raise RunError(f"{where}: unknown kind {kind!r}")
-        if car not in known:
-            raise RunError(f"{where}: no such car {car!r}")
-        if not 0.0 <= value <= 1.5:
-            raise RunError(f"{where}: speed factor {value} is outside 0 to 1.5")
-        if not 0 <= tick < ticks:
-            raise RunError(f"{where}: tick {tick} is outside the run (0 to {ticks - 1})")
-        if out and tick < out[-1].tick:
-            raise RunError(f"{where}: tick {tick} comes after tick {out[-1].tick}")
-        out.append(Command(tick, kind, car, value))
+        command = parse_command(raw, known, where)
+        if not 0 <= command.tick < ticks:
+            raise RunError(f"{where}: tick {command.tick} is outside the run (0 to {ticks - 1})")
+        if out and command.tick < out[-1].tick:
+            raise RunError(f"{where}: tick {command.tick} comes after tick {out[-1].tick}")
+        out.append(command)
     return out
 
 
 def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
     for c in by_tick.get(world.tick, ()):
         try:
-            world.speed_factor(c.car, c.value)
+            if c.kind == "speed_factor":
+                world.speed_factor(c.car, c.value)
+            elif c.kind == "avatar" and c.pose is not None:
+                world.set_avatar(*c.pose)
+            else:
+                world.clear_avatar()
         except ValueError as err:
             raise RunError(f"tick {c.tick}: {err}") from err
 
@@ -221,7 +255,11 @@ class RunWriter:
         """Close the files and write ``run.json``; returns its contents."""
         self.close()
         w = self.world
-        log = (self.out / "commands.jsonl").read_text()
+        # a command acked in the last ticks never acted; the log keeps only what the run applied
+        kept = [x for x in (self.out / "commands.jsonl").read_text().splitlines()
+                if json.loads(x)["tick"] < w.tick]  # fmt: skip
+        log = "".join(x + "\n" for x in kept)
+        (self.out / "commands.jsonl").write_text(log)
         record = {
             "format": FORMAT,
             "seed": self.seed,

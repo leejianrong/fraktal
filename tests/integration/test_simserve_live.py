@@ -140,6 +140,43 @@ def test_every_client_gets_the_frames_and_the_world_waits_for_the_first(tmp_path
     assert record["ticks"] == 60  # and it ran to its limit
 
 
+def test_one_client_drives_the_avatar_and_it_goes_when_they_leave(tmp_path: Path) -> None:
+    seen: dict[str, Any] = {}
+
+    async def client(url: str) -> None:
+        pose = {"kind": "avatar", "x": 120.0, "y": 247.0, "heading": 0.0, "speed": 6.0}
+
+        async def reply(ws: Any, message: dict[str, Any]) -> dict[str, Any]:
+            await ws.send(json.dumps(message))
+            while True:
+                msg = await ws.recv()
+                if isinstance(msg, str):
+                    return json.loads(msg)  # type: ignore[no-any-return]
+
+        async with connect(url) as first, connect(url) as second:
+            await first.recv()
+            await second.recv()
+            seen["first"] = await reply(first, pose)
+            seen["second"] = await reply(second, {**pose, "x": 5.0})  # not theirs to drive
+            seen["move"] = await reply(first, {**pose, "x": 125.0})
+            seen["bad"] = await reply(first, {**pose, "speed": -1.0})
+        await asyncio.sleep(0.05)  # the first client has left: the car goes with them
+
+    record = asyncio.run(_session(tmp_path / "run", client, max_ticks=400))
+    assert seen["first"]["ack"]["x"] == 120.0 and seen["first"]["ack"]["car"] == "player"
+    assert "another client" in seen["second"]["error"]
+    assert seen["move"]["ack"]["x"] == 125.0 and "error" in seen["bad"]
+    kinds = [
+        json.loads(x)["kind"]
+        for x in (tmp_path / "run" / "commands.jsonl").read_text().splitlines()
+    ]
+    assert kinds == ["avatar", "avatar", "avatar_off"]
+    assert (
+        simrun.replay(GRAPH, tmp_path / "run", crossings=ZEBRAS)["sim_sha256"]
+        == (record["sim_sha256"])
+    )
+
+
 def test_the_sim_serve_command_runs_a_session_that_sim_replay_accepts(tmp_path: Path) -> None:
     import socket
     import subprocess

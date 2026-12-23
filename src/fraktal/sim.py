@@ -103,6 +103,7 @@ class World:
         jitter = simrng.uniform(self.key, np.arange(n), 0, PURPOSE_PATIENCE) * 2.0 - 1.0
         self._patience = self.config.patience_s * (1.0 + self.config.patience_jitter * jitter)
         self.crossings = list(crossings)
+        self.avatar = np.zeros((0, 4))  # x, y, heading, speed of the player's car, if there is one
         self._init_people(graph, n)
         self.tick = 0
         self._chain = hashlib.sha256(f"fraktal-sim-1|{self.key}|{n}".encode()).digest()
@@ -154,7 +155,14 @@ class World:
         for _ in range(n):
             busy = None
             if self.net is not None:
-                cars = (*self.car_positions(), self.v)
+                x, y, heading = self.car_positions()
+                av = self.avatar  # people look for a gap in the player's car too
+                cars = (
+                    np.concatenate([x, av[:, 0]]),
+                    np.concatenate([y, av[:, 1]]),
+                    np.concatenate([heading, av[:, 2]]),
+                    np.concatenate([self.v, av[:, 3]]),
+                )
                 walkstep.step_people(
                     self.p_arc, self.p_pos, self.p_stop, self.p_pace, self.p_next, self.p_wait,
                     self.net, cars, self._zebras, key=self.key, tick=self.tick, dt=SIM_DT,
@@ -167,6 +175,7 @@ class World:
                 self._off, self._rxy, self._rhead, self._rprof, self._rrank, self._lens,
                 ds=GRID_M, dt=SIM_DT, accel=tc.max_accel, comfort_brake=tc.comfort_brake,
                 max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m, busy=busy,
+                avatar=self.avatar,
             )  # fmt: skip
             self.tick += 1
             h = hashlib.sha256(self._chain)
@@ -175,7 +184,7 @@ class World:
             h.update(self.v.tobytes())
             h.update(self.waited.tobytes())
             h.update(self.factor.tobytes())
-            for a in (self.p_arc, self.p_pos, self.p_stop, self.p_next, self.p_wait):
+            for a in (self.p_arc, self.p_pos, self.p_stop, self.p_next, self.p_wait, self.avatar):
                 h.update(a.tobytes())
             self._chain = h.digest()
 
@@ -187,6 +196,15 @@ class World:
             self.factor[self.ids.index(car)] = value
         except ValueError:
             raise AgentError(f"no such car: {car}") from None
+
+    def set_avatar(self, x: float, y: float, heading: float, speed: float) -> None:
+        """Command: the player's car is here, pointing and moving so (tile metres, radians)."""
+        if not (np.isfinite([x, y, heading, speed]).all() and 0.0 <= speed < 100.0):
+            raise AgentError("avatar pose must be finite, with a speed from 0 to 100 m/s")
+        self.avatar = np.array([[x, y, heading, speed]])
+
+    def clear_avatar(self) -> None:
+        self.avatar = np.zeros((0, 4))
 
     def snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
         """Position, heading (radians anticlockwise from east) and speed of every car now."""
@@ -244,6 +262,7 @@ class World:
             "p_stop": self.p_stop.copy(),
             "p_next": self.p_next.copy(),
             "p_wait": self.p_wait.copy(),
+            "avatar": self.avatar.copy(),
         }
 
     def restore(self, state: dict[str, Any]) -> None:
@@ -254,6 +273,7 @@ class World:
         self.factor[:] = state["factor"]
         for name in ("p_arc", "p_pos", "p_stop", "p_next", "p_wait"):
             getattr(self, name)[:] = state[name]
+        self.avatar = np.array(state["avatar"], dtype="float64").reshape(-1, 4)
 
 
 __all__ = ["PURPOSE_PATIENCE", "SimConfig", "World", "run_key"]

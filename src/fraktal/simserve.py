@@ -30,7 +30,7 @@ from websockets.asyncio.server import broadcast as _broadcast
 
 from fraktal.agents import SIM_DT
 from fraktal.log import emit
-from fraktal.simrun import Command, RunError, RunWriter
+from fraktal.simrun import AVATAR, Command, RunError, RunWriter, parse_command
 
 MAGIC = b"FSN1"
 HEADER = struct.Struct("<4sIII")
@@ -78,6 +78,8 @@ class Session:
         self.max_ticks, self.wait_for_client = max_ticks, wait_for_client
         self.clients: set[ServerConnection] = set()
         self._first_client = asyncio.Event()
+        self._avatar_owner: ServerConnection | None = None  # the client driving the player's car
+        self._over = False
 
     @property
     def world(self) -> Any:
@@ -91,17 +93,27 @@ class Session:
             "fields": list(FIELDS), "command_lead_ticks": COMMAND_LEAD_TICKS,
         }})  # fmt: skip
 
-    def command(self, message: str | bytes) -> dict[str, Any]:
+    def command(
+        self, message: str | bytes, sender: ServerConnection | None = None
+    ) -> dict[str, Any]:
         """Handle one client message; the reply is the ack or an error, never an exception."""
         try:
             if isinstance(message, bytes) or len(message) > MAX_MESSAGE_BYTES:
                 raise RunError("send a short JSON text message")
             raw = json.loads(message)
-            tick = self.world.tick + COMMAND_LEAD_TICKS
-            command = Command(tick, str(raw["kind"]), str(raw["car"]), float(raw["value"]))
+            if not isinstance(raw, dict):
+                raise RunError("send a JSON object")
+            if str(raw.get("kind", "")).startswith("avatar"):
+                raw.setdefault("car", AVATAR)
+            raw["tick"] = self.world.tick + COMMAND_LEAD_TICKS
+            command = parse_command(raw, set(self.world.ids), "message")
+            if command.kind != "speed_factor" and self._avatar_owner not in (None, sender):
+                raise RunError("the avatar is being driven by another client")
             self.writer.schedule(command)
         except (ValueError, KeyError, TypeError) as err:  # RunError is a ValueError
             return {"error": str(err) or type(err).__name__}
+        if command.kind != "speed_factor":
+            self._avatar_owner = sender if command.kind == "avatar" else None
         return {"ack": command.as_dict()}
 
     async def handler(self, ws: ServerConnection) -> None:
@@ -110,9 +122,14 @@ class Session:
         self._first_client.set()
         try:
             async for message in ws:
-                await ws.send(json.dumps(self.command(message)))
+                await ws.send(json.dumps(self.command(message, ws)))
         finally:
             self.clients.discard(ws)
+            if self._avatar_owner is ws and not self._over:  # the player left: the car goes
+                self._avatar_owner = None
+                off = Command(self.world.tick + COMMAND_LEAD_TICKS, "avatar_off", AVATAR)
+                with contextlib.suppress(RunError):
+                    self.writer.schedule(off)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Step until ``max_ticks`` or ``stop``; wall-clock time only decides when."""
@@ -132,6 +149,7 @@ class Session:
             if behind > 0:  # a paced session does not race to catch up
                 due += behind
             await asyncio.sleep(max(-behind, 0.0))
+        self._over = True
 
 
 async def serve_session(
