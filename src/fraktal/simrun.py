@@ -135,6 +135,113 @@ def load_checkpoint(out: Path, tick: int) -> dict[str, Any]:
         return {"tick": int(z["tick"]), "chain": z["chain"].tobytes(), **{k: z[k] for k in names}}
 
 
+class RunWriter:
+    """Writes a run directory as the world steps. Offline runs and live sessions both use it.
+
+    ``schedule`` appends a command to ``commands.jsonl`` (flushed at once, so a crash loses nothing
+    that was acknowledged); ``step`` applies the commands for each tick, steps the world and writes
+    states and checkpoints; ``finish`` writes ``run.json``. A run that is never finished has no
+    ``run.json`` and cannot be replayed, but its checkpoints are there.
+    """
+
+    def __init__(
+        self,
+        graph: Graph,
+        seed: int,
+        config: SimConfig,
+        out: Path,
+        crossings: Sequence[Zebra] = (),
+        *,
+        checkpoint_every: int = 600,
+        keep_every: int = 10,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        if checkpoint_every < 1 or keep_every < 1:
+            raise RunError("checkpoint_every and keep_every must be at least 1")
+        self.world = World(graph, seed, config, crossings)
+        self.out, self.seed, self.config = out, seed, config
+        self.checkpoint_every, self.keep_every, self.meta = checkpoint_every, keep_every, meta or {}
+        self._graph_sha, self._crossings_sha = graph_sha256(graph), crossings_sha256(crossings)
+        self._pending: dict[int, list[Command]] = defaultdict(list)
+        self._last_command_tick = 0
+        out.mkdir(parents=True, exist_ok=True)
+        self._log = (out / "commands.jsonl").open("w")
+        schema = pa.schema(
+            [("tick", pa.int32()), ("kind", pa.string()), ("agent", pa.string())]
+            + [(name, pa.float64()) for name in ("x", "y", "heading", "speed")]
+        )
+        self._schema = schema
+        self._states = pq.ParquetWriter(out / "states.parquet", schema)
+        self._kinds = [
+            ("car", self.world.ids, self.world.snapshot),
+            ("person", self.world.people_ids, self.world.people_snapshot),
+        ]
+        self._write_states()
+
+    def schedule(self, command: Command) -> None:
+        """Log a command and queue it for its tick (not in the past, not before an earlier one)."""
+        if command.tick < self.world.tick:
+            raise RunError(f"tick {command.tick} has passed (the run is at {self.world.tick})")
+        if command.tick < self._last_command_tick:
+            raise RunError(f"tick {command.tick} comes after tick {self._last_command_tick}")
+        line = json.dumps(command.as_dict(), sort_keys=True)
+        parse_commands(line, self.world.ids, command.tick + 1)  # kind, car and value
+        self._log.write(line + "\n")
+        self._log.flush()
+        self._last_command_tick = command.tick
+        self._pending[command.tick].append(command)
+
+    def step(self, n: int = 1) -> None:
+        for _ in range(n):
+            _apply(self.world, self._pending)
+            self._pending.pop(self.world.tick, None)
+            self.world.step()
+            if self.world.tick % self.keep_every == 0:
+                self._write_states()
+            if self.world.tick % self.checkpoint_every == 0:
+                _save_checkpoint(self.out, self.world)
+                emit("sim_run", tick=self.world.tick, sim_sha256=self.world.sim_sha256)
+
+    def _write_states(self) -> None:
+        w = self.world
+        for kind, names, snapshot in self._kinds:
+            if not names:
+                continue
+            p = snapshot()
+            self._states.write_table(pa.table(
+                [pa.array(np.full(len(names), w.tick, dtype="int32")),
+                 pa.array([kind] * len(names)), pa.array(names),
+                 p["x"], p["y"], p["heading"], p["speed"]], schema=self._schema))  # fmt: skip
+
+    def close(self) -> None:
+        self._states.close()
+        self._log.close()
+
+    def finish(self) -> dict[str, Any]:
+        """Close the files and write ``run.json``; returns its contents."""
+        self.close()
+        w = self.world
+        log = (self.out / "commands.jsonl").read_text()
+        record = {
+            "format": FORMAT,
+            "seed": self.seed,
+            "ticks": w.tick,
+            "dt": SIM_DT,
+            "cars": len(w.ids),
+            "people": len(w.people_ids),
+            "crossings_sha256": self._crossings_sha,
+            "config": dataclasses.asdict(self.config),
+            "keep_every": self.keep_every,
+            "checkpoint_every": self.checkpoint_every,
+            "graph_sha256": self._graph_sha,
+            "commands_sha256": hashlib.sha256(log.encode()).hexdigest(),
+            "sim_sha256": w.sim_sha256,
+            "meta": self.meta,
+        }
+        (self.out / "run.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+        return record
+
+
 def run(
     graph: Graph,
     seed: int,
@@ -149,68 +256,23 @@ def run(
     meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run ``ticks`` steps, writing the run directory ``out``; returns the contents of run.json."""
-    if ticks < 0 or checkpoint_every < 1 or keep_every < 1:
-        raise RunError("ticks must not be negative; checkpoint_every and keep_every at least 1")
-    world = World(graph, seed, config, crossings)
+    if ticks < 0:
+        raise RunError("ticks must not be negative")
     commands = sorted(commands or [], key=lambda c: c.tick)  # stable: same-tick order is kept
-    lines = [json.dumps(c.as_dict(), sort_keys=True) for c in commands]
-    # a round trip through the parser is what rejects bad commands before anything runs
-    parse_commands("\n".join(lines), world.ids, ticks)
-    out.mkdir(parents=True, exist_ok=True)
-    log = ("\n".join(lines) + "\n") if lines else ""
-    (out / "commands.jsonl").write_text(log)
-    by_tick: dict[int, list[Command]] = defaultdict(list)
-    for c in commands:
-        by_tick[c.tick].append(c)
-    writer: pq.ParquetWriter | None = None
-    schema = pa.schema(
-        [("tick", pa.int32()), ("kind", pa.string()), ("agent", pa.string())]
-        + [(name, pa.float64()) for name in ("x", "y", "heading", "speed")]
-    )
-    kinds = [
-        ("car", world.ids, world.snapshot),
-        ("person", world.people_ids, world.people_snapshot),
-    ]
+    # a round trip through the parser rejects bad commands before anything is written
+    ids = World(graph, seed, config, crossings).ids
+    parse_commands("\n".join(json.dumps(c.as_dict()) for c in commands), ids, ticks)
+    writer = RunWriter(
+        graph, seed, config, out, crossings,
+        checkpoint_every=checkpoint_every, keep_every=keep_every, meta=meta,
+    )  # fmt: skip
     try:
-        writer = pq.ParquetWriter(out / "states.parquet", schema)
-        for _ in range(ticks + 1):
-            if world.tick % keep_every == 0:
-                for kind, names, snapshot in kinds:
-                    if not names:
-                        continue
-                    p = snapshot()
-                    writer.write_table(pa.table(
-                        [pa.array(np.full(len(names), world.tick, dtype="int32")),
-                         pa.array([kind] * len(names)), pa.array(names),
-                         p["x"], p["y"], p["heading"], p["speed"]], schema=schema))  # fmt: skip
-            if world.tick == ticks:
-                break
-            if world.tick % checkpoint_every == 0 and world.tick > 0:
-                _save_checkpoint(out, world)
-                emit("sim_run", tick=world.tick, of=ticks, sim_sha256=world.sim_sha256)
-            _apply(world, by_tick)
-            world.step()
+        for c in commands:
+            writer.schedule(c)
+        writer.step(ticks)
+        return writer.finish()
     finally:
-        if writer is not None:
-            writer.close()
-    record = {
-        "format": FORMAT,
-        "seed": seed,
-        "ticks": ticks,
-        "dt": SIM_DT,
-        "cars": len(world.ids),
-        "people": len(world.people_ids),
-        "crossings_sha256": crossings_sha256(crossings),
-        "config": dataclasses.asdict(config),
-        "keep_every": keep_every,
-        "checkpoint_every": checkpoint_every,
-        "graph_sha256": graph_sha256(graph),
-        "commands_sha256": hashlib.sha256(log.encode()).hexdigest(),
-        "sim_sha256": world.sim_sha256,
-        "meta": meta or {},
-    }
-    (out / "run.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
-    return record
+        writer.close()
 
 
 def load_run(out: Path) -> dict[str, Any]:
