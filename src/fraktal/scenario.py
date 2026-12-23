@@ -15,6 +15,7 @@ people: {per_km: 30, group_share: 0.3, group_size: [2, 5]}
 events:
   - {at_s: 20, kind: road_closure, for_s: 60}   # the road nearest (x, y), default the tile centre
 metrics: [mean_speed, stopped_car_seconds, max_stopped_cars]
+mind: {heroes: 3, budget: {calls_per_s: 2, total_calls: 60}}   # model agents: see ``fraktal.mind``
 ```
 """
 
@@ -29,6 +30,7 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from fraktal import mind as mind_mod
 from fraktal import simrun, walknet
 from fraktal.agents import SIM_DT, AgentError, Graph, TrafficConfig
 from fraktal.markings import Zebra
@@ -41,10 +43,12 @@ METRICS = (
     "max_stopped_cars",  # the most cars stopped at once: the queue
     "crossings_completed",  # times a person stepped off a zebra
     "groups_arrived",  # group leaders standing at their goal at the end
+    "model_calls",  # decisions asked of the model (never above the budget)
+    "model_fallbacks",  # answers that were refused and replaced by "continue"
 )
 STOPPED_MPS = 0.5
 _TOP = ("scenario", "description", "duration_s", "seed", "world", "traffic", "people", "events",
-        "metrics")  # fmt: skip
+        "mind", "metrics")  # fmt: skip
 _EVENT = ("at_s", "kind", "x", "y", "for_s", "car", "group", "value", "points", "speed_mps")
 
 
@@ -67,6 +71,20 @@ class Event:
 
 
 @dataclass(frozen=True)
+class MindSpec:
+    """Walkers whose next action a model chooses (see ``fraktal.mind``) and what it may spend."""
+
+    agents: tuple[str, ...] = ()  # named walkers, or
+    heroes: int = 0  # the first this many walkers who walk on their own
+    period_s: float = 10.0
+    latency_s: float = 0.5
+    blocked_s: float = 5.0
+    calls_per_s: float = 2.0
+    total_calls: int = 100
+    model: str = "scripted"
+
+
+@dataclass(frozen=True)
 class Scenario:
     name: str
     duration_s: float = 60.0
@@ -78,6 +96,7 @@ class Scenario:
     group_share: float = 0.0
     group_size: tuple[int, int] = (2, 5)
     events: tuple[Event, ...] = ()
+    mind: MindSpec | None = None
     metrics: tuple[str, ...] = METRICS
     description: str = ""
 
@@ -185,6 +204,38 @@ def _bad(where: str, why: str) -> Any:
     raise ScenarioError(f"{where}: {why}")
 
 
+def _mind(raw: Any) -> MindSpec:
+    d = _mapping("mind", raw, ("agents", "heroes", "period_s", "latency_s", "blocked_s", "budget",
+                               "model"))  # fmt: skip
+    if ("agents" in d) == ("heroes" in d):
+        raise ScenarioError(
+            "mind.agents: give agents (names) or heroes (a count), not both or neither"
+        )
+    kw: dict[str, Any] = {}
+    if "agents" in d:
+        names = d["agents"]
+        if not isinstance(names, list) or not names or not all(isinstance(n, str) for n in names):
+            raise ScenarioError("mind.agents: must be a list of names such as person-0003")
+        kw["agents"] = tuple(dict.fromkeys(names))
+    if "heroes" in d:
+        kw["heroes"] = int(_number("mind.heroes", d["heroes"], 1.0, 100.0))
+    for key, low, high in (("period_s", SIM_DT, 3600.0), ("latency_s", SIM_DT, 60.0),
+                           ("blocked_s", 0.0, 600.0)):  # fmt: skip
+        if key in d:
+            kw[key] = _number(f"mind.{key}", d[key], low, high)
+    if "budget" in d:
+        b = _mapping("mind.budget", d["budget"], ("calls_per_s", "total_calls"))
+        if "calls_per_s" in b:
+            kw["calls_per_s"] = _number("mind.budget.calls_per_s", b["calls_per_s"], 0.01, 100.0)
+        if "total_calls" in b:
+            kw["total_calls"] = int(_number("mind.budget.total_calls", b["total_calls"], 0.0, 1e6))
+    if "model" in d:
+        if d["model"] != "scripted":
+            raise ScenarioError(f"mind.model: {d['model']!r} is not available yet (scripted)")
+        kw["model"] = "scripted"
+    return MindSpec(**kw)
+
+
 def parse(text: str, source: str = "scenario") -> Scenario:
     """A ``Scenario`` from YAML text, or a ``ScenarioError`` that names the key at fault."""
     try:
@@ -247,6 +298,8 @@ def _parse(raw: Any) -> Scenario:
         if not isinstance(d["events"], list):
             raise ScenarioError("events: must be a list")
         kw["events"] = tuple(_event(i, e, duration) for i, e in enumerate(d["events"]))
+    if "mind" in d:
+        kw["mind"] = _mind(d["mind"])
     if "metrics" in d:
         names = d["metrics"]
         if not isinstance(names, list) or not names:
@@ -307,6 +360,29 @@ def commands(scenario: Scenario, world: Any) -> list[simrun.Command]:
     return sorted(out, key=lambda c: c.tick)
 
 
+def build_mind(scenario: Scenario, world: Any) -> mind_mod.Mind | None:
+    """The model agents of the scenario (if any), each checked to be a walker who can be asked."""
+    spec = scenario.mind
+    if spec is None:
+        return None
+    alone = [
+        p for k, p in enumerate(world.people_ids) if world.p_lead[k] < 0 or world.p_lead[k] == k
+    ]
+    names = spec.agents or tuple(alone[: spec.heroes])
+    for k, name in enumerate(names):
+        if name not in world.people_ids:
+            raise ScenarioError(f"mind.agents[{k}]: no such person {name!r}")
+        if name not in alone:
+            raise ScenarioError(f"mind.agents[{k}]: {name} follows a leader: ask the leader")
+    if not names:
+        raise ScenarioError("mind.heroes: the world has no walker who can be asked")
+    cfg = mind_mod.MindConfig(
+        names, spec.period_s, max(1, round(spec.latency_s / SIM_DT)), spec.blocked_s,
+        spec.calls_per_s, spec.total_calls,
+    )  # fmt: skip
+    return mind_mod.Mind(cfg, mind_mod.ScriptedModel())
+
+
 @dataclass
 class _Meter:
     """Running totals over a run: what ``metrics.json`` reports."""
@@ -317,6 +393,7 @@ class _Meter:
     max_stopped: int = 0
     crossings: int = 0
     _on_cross: Any = field(default=None, repr=False)
+    mind: Any = field(default=None, repr=False)
 
     def before(self, world: Any) -> None:
         if world.net is not None:
@@ -339,6 +416,8 @@ class _Meter:
             "max_stopped_cars": float(self.max_stopped),
             "crossings_completed": float(self.crossings),
             "groups_arrived": float(sum(1 for g in world.group_leader if world.p_goal[g] == -2)),
+            "model_calls": float(self.mind.calls if self.mind else 0),
+            "model_fallbacks": float(self.mind.fallbacks if self.mind else 0),
         }
         return {n: round(values[n], 4) for n in names}
 
@@ -355,12 +434,14 @@ def run(
 
     Returns ``{"run": <run.json>, "metrics": {...}}``.
     """
-    planned = commands(scenario, World(graph, scenario.seed, config, crossings))  # before any file
+    probe = World(graph, scenario.seed, config, crossings)  # checked before any file is written
+    planned = commands(scenario, probe)
+    mind = build_mind(scenario, probe)
     writer = simrun.RunWriter(
         graph, scenario.seed, config, out, crossings,
         meta={**(meta or {}), "scenario": scenario.name, "scenario_sha256": scenario.sha256},
     )  # fmt: skip
-    meter = _Meter()
+    meter = _Meter(mind=mind)
     try:
         try:
             for c in planned:
@@ -369,6 +450,9 @@ def run(
             raise ScenarioError(str(err)) from err
         for _ in range(scenario.ticks):
             meter.before(writer.world)
+            if mind is not None:
+                for decision in mind.issue(writer.world):
+                    writer.schedule_decision(decision)
             writer.step()
             meter.after(writer.world)
         record = writer.finish()
@@ -383,4 +467,15 @@ def run(
     return {"run": record, "metrics": metrics}
 
 
-__all__ = ["METRICS", "Event", "Scenario", "ScenarioError", "commands", "load", "parse", "run"]
+__all__ = [
+    "METRICS",
+    "Event",
+    "MindSpec",
+    "Scenario",
+    "ScenarioError",
+    "build_mind",
+    "commands",
+    "load",
+    "parse",
+    "run",
+]

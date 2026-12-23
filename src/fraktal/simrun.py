@@ -19,7 +19,7 @@ import hashlib
 import json
 import math
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ import pyarrow.parquet as pq
 from fraktal.agents import SIM_DT, Graph, Tracks, TrafficConfig
 from fraktal.log import emit
 from fraktal.markings import Zebra
+from fraktal.mind import Decision, apply_action
 from fraktal.sim import PEOPLE_STATE, SimConfig, World
 
 COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off", "group_goal", "road_close", "road_open")
@@ -184,23 +185,61 @@ def avatar_path(
     return out
 
 
-def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
-    for c in by_tick.get(world.tick, ()):
+def parse_decisions(
+    text: str, world: World, ticks: int, source: str = "decisions"
+) -> list[Decision]:
+    """The decisions in a JSONL log, checked: valid, for a walker who can be asked, in the run."""
+    out: list[Decision] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        where = f"{source}:{number}"
         try:
-            if c.kind == "speed_factor":
-                world.speed_factor(c.car, c.value)
-            elif c.kind == "avatar" and c.pose is not None:
-                world.set_avatar(*c.pose)
-            elif c.kind == "group_goal" and c.pose is not None:
-                world.group_goal(c.car, c.pose[0], c.pose[1])
-            elif c.kind == "road_close" and c.pose is not None:
-                world.close_road(c.pose[0], c.pose[1])
-            elif c.kind == "road_open" and c.pose is not None:
-                world.open_road(c.pose[0], c.pose[1])
-            else:
-                world.clear_avatar()
+            d = Decision.from_dict(json.loads(line))
         except ValueError as err:
-            raise RunError(f"tick {c.tick}: {err}") from err
+            raise RunError(f"{where}: {err}") from err
+        if d.agent not in world.people_ids:
+            raise RunError(f"{where}: no such person {d.agent!r}")
+        if not 0 <= d.tick < d.apply_tick < ticks:
+            raise RunError(
+                f"{where}: acts at tick {d.apply_tick}, outside the run (to {ticks - 1})"
+            )
+        if out and d.apply_tick < out[-1].apply_tick:
+            raise RunError(f"{where}: tick {d.apply_tick} comes after tick {out[-1].apply_tick}")
+        out.append(d)
+    return out
+
+
+def _apply(world: World, by_tick: Mapping[int, Sequence[Command | Decision]]) -> None:
+    """Do what is stamped for this tick: the commands, then the model agents' decisions."""
+    now = by_tick.get(world.tick, ())
+    for item in now:
+        if isinstance(item, Command):
+            _command(world, item)
+    for item in now:
+        if isinstance(item, Decision):
+            try:
+                apply_action(world, item.agent, item.action)
+            except ValueError as err:
+                raise RunError(f"tick {item.apply_tick}: {item.agent}: {err}") from err
+
+
+def _command(world: World, c: Command) -> None:
+    try:
+        if c.kind == "speed_factor":
+            world.speed_factor(c.car, c.value)
+        elif c.kind == "avatar" and c.pose is not None:
+            world.set_avatar(*c.pose)
+        elif c.kind == "group_goal" and c.pose is not None:
+            world.group_goal(c.car, c.pose[0], c.pose[1])
+        elif c.kind == "road_close" and c.pose is not None:
+            world.close_road(c.pose[0], c.pose[1])
+        elif c.kind == "road_open" and c.pose is not None:
+            world.open_road(c.pose[0], c.pose[1])
+        else:
+            world.clear_avatar()
+    except ValueError as err:
+        raise RunError(f"tick {c.tick}: {err}") from err
 
 
 def _config_from(d: dict[str, Any]) -> SimConfig:
@@ -257,10 +296,12 @@ class RunWriter:
         self.out, self.seed, self.config = out, seed, config
         self.checkpoint_every, self.keep_every, self.meta = checkpoint_every, keep_every, meta or {}
         self._graph_sha, self._crossings_sha = graph_sha256(graph), crossings_sha256(crossings)
-        self._pending: dict[int, list[Command]] = defaultdict(list)
+        self._pending: dict[int, list[Command | Decision]] = defaultdict(list)
         self._last_command_tick = 0
         out.mkdir(parents=True, exist_ok=True)
         self._log = (out / "commands.jsonl").open("w")
+        self._decisions = (out / "decisions.jsonl").open("w")
+        self._last_decision_tick = 0
         schema = pa.schema(
             [("tick", pa.int32()), ("kind", pa.string()), ("agent", pa.string())]
             + [(name, pa.float64()) for name in ("x", "y", "heading", "speed")]
@@ -285,6 +326,23 @@ class RunWriter:
         self._log.flush()
         self._last_command_tick = command.tick
         self._pending[command.tick].append(command)
+
+    def schedule_decision(self, decision: Decision) -> None:
+        """Log a model agent's decision and queue its action for the tick it acts at."""
+        if decision.apply_tick <= self.world.tick:
+            raise RunError(
+                f"tick {decision.apply_tick} has passed (the run is at {self.world.tick})"
+            )
+        if decision.apply_tick < self._last_decision_tick:
+            raise RunError(
+                f"tick {decision.apply_tick} comes after tick {self._last_decision_tick}"
+            )
+        line = json.dumps(decision.as_dict(), sort_keys=True)
+        parse_decisions(line, self.world, decision.apply_tick + 1)
+        self._decisions.write(line + "\n")
+        self._decisions.flush()
+        self._last_decision_tick = decision.apply_tick
+        self._pending[decision.apply_tick].append(decision)
 
     def step(self, n: int = 1) -> None:
         for _ in range(n):
@@ -311,6 +369,7 @@ class RunWriter:
     def close(self) -> None:
         self._states.close()
         self._log.close()
+        self._decisions.close()
 
     def finish(self) -> dict[str, Any]:
         """Close the files and write ``run.json``; returns its contents."""
@@ -321,6 +380,10 @@ class RunWriter:
                 if json.loads(x)["tick"] < w.tick]  # fmt: skip
         log = "".join(x + "\n" for x in kept)
         (self.out / "commands.jsonl").write_text(log)
+        acted = [x for x in (self.out / "decisions.jsonl").read_text().splitlines()
+                 if json.loads(x)["apply_tick"] < w.tick]  # fmt: skip
+        decisions = "".join(x + "\n" for x in acted)
+        (self.out / "decisions.jsonl").write_text(decisions)
         record = {
             "format": FORMAT,
             "seed": self.seed,
@@ -334,6 +397,7 @@ class RunWriter:
             "checkpoint_every": self.checkpoint_every,
             "graph_sha256": self._graph_sha,
             "commands_sha256": hashlib.sha256(log.encode()).hexdigest(),
+            "decisions_sha256": hashlib.sha256(decisions.encode()).hexdigest(),
             "sim_sha256": w.sim_sha256,
             "meta": self.meta,
         }
@@ -390,8 +454,8 @@ def load_run(out: Path) -> dict[str, Any]:
 
 def _rebuild(
     graph: Graph, out: Path, crossings: Sequence[Zebra]
-) -> tuple[dict[str, Any], World, dict[int, list[Command]]]:
-    """A run's record, a fresh world at tick 0 and its commands by tick, after the input checks."""
+) -> tuple[dict[str, Any], World, dict[int, list[Command | Decision]]]:
+    """A run's record, a fresh world at tick 0 and its commands and decisions by tick, checked."""
     record = load_run(out)
     if graph_sha256(graph) != record["graph_sha256"]:
         raise RunError("the road graph differs from the one the run was made on")
@@ -406,9 +470,18 @@ def _rebuild(
     world = World(graph, int(record["seed"]), _config_from(record["config"]), crossings)
     if len(world.ids) != record["cars"]:
         raise RunError(f"the world has {len(world.ids)} cars, the run had {record['cars']}")
-    by_tick: dict[int, list[Command]] = defaultdict(list)
+    by_tick: dict[int, list[Command | Decision]] = defaultdict(list)
     for c in parse_commands(log, world.ids, int(record["ticks"]), str(log_path), world.group_ids):
         by_tick[c.tick].append(c)
+    decisions_path = out / "decisions.jsonl"
+    if "decisions_sha256" in record:  # runs made before models have no such file
+        if not decisions_path.exists():
+            raise RunError(f"{decisions_path} is missing")
+        text = decisions_path.read_text()
+        if hashlib.sha256(text.encode()).hexdigest() != record["decisions_sha256"]:
+            raise RunError("decisions.jsonl was changed after the run")
+        for d in parse_decisions(text, world, int(record["ticks"]), str(decisions_path)):
+            by_tick[d.apply_tick].append(d)
     return record, world, by_tick
 
 
@@ -518,5 +591,5 @@ def bake(
 
 __all__ = [
     "Command", "RunError", "avatar_path", "bake", "graph_sha256", "load_checkpoint", "load_run",
-    "parse_commands", "replay", "run",
+    "parse_commands", "parse_decisions", "replay", "run",
 ]  # fmt: skip
