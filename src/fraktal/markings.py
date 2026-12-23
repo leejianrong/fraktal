@@ -225,7 +225,7 @@ def build(
         if seed is not None:
             parts += _wear(ln, r, kerbside, keep_out, junction_zone, seed, i)
     if style.zebra:
-        parts += _zebras(paved, lines, carriage)
+        parts += _zebras(paved, lines)
     return parts
 
 
@@ -388,11 +388,23 @@ def _edge_wear(ln: LineString, half: float, style: Style, rng: Any, add: Any) ->
             )
 
 
-def _zebras(
-    paved: Sequence[RoadLine], lines: Sequence[LineString], carriage: Sequence[Any]
-) -> list[Part]:
-    """A crossing on every approach to a junction that has an arterial in it."""
-    parts: list[Part] = []
+@dataclass(frozen=True)
+class Zebra:
+    """A painted crossing: where it is, which way the road runs and how far it spans."""
+
+    x: float
+    y: float
+    tx: float  # unit tangent of the road it crosses
+    ty: float
+    road_width_m: float
+    road_class: str
+    depth_m: float = ZEBRA_DEPTH_M
+
+
+def _zebra_sites(paved: Sequence[RoadLine], lines: Sequence[LineString]) -> list[tuple[int, float]]:
+    """(road index, distance along it) of every crossing: one on each approach to a junction
+    that has an arterial in it."""
+    sites: list[tuple[int, float]] = []
     for i in range(len(paved)):
         for j in range(i + 1, len(paved)):
             if "arterial" not in (paved[i].road_class, paved[j].road_class):
@@ -406,18 +418,40 @@ def _zebras(
                 for s in (s_mid - back, s_mid + back):
                     if s - ZEBRA_DEPTH_M / 2 < 0 or s + ZEBRA_DEPTH_M / 2 > lines[a].length:
                         continue
-                    span = paved[a].width_m / 2.0 - 0.8
-                    off = -span
-                    while off + ZEBRA_STRIPE_M <= span:
-                        q = _quad(
-                            lines[a],
-                            s - ZEBRA_DEPTH_M / 2,
-                            s + ZEBRA_DEPTH_M / 2,
-                            off,
-                            off + ZEBRA_STRIPE_M,
-                        )
-                        parts.append((q, 0.0, PAINT_M, "line-white"))
-                        off += ZEBRA_PITCH_M
+                    sites.append((a, s))
+    return sites
+
+
+def zebra_crossings(roads: Sequence[RoadLine], biome: str) -> list[Zebra]:
+    """The crossings ``build`` paints for ``roads`` in ``biome`` (none if its style has none)."""
+    style = STYLES.get(biome)
+    if style is None or not style.zebra:
+        return []
+    paved = [r for r in roads if _paved(r)]
+    lines = [LineString(r.xy) for r in paved]
+    out: list[Zebra] = []
+    seen: set[tuple[int, int]] = set()
+    for a, s in _zebra_sites(paved, lines):
+        x, y, tx, ty = _frame(lines[a], s)
+        if (round(x * 4), round(y * 4)) in seen:
+            continue  # painted twice where two side roads meet one road at the same spot
+        seen.add((round(x * 4), round(y * 4)))
+        out.append(Zebra(x, y, tx, ty, paved[a].width_m,
+                         paved[a].road_class))  # fmt: skip
+    return out
+
+
+def _zebras(paved: Sequence[RoadLine], lines: Sequence[LineString]) -> list[Part]:
+    parts: list[Part] = []
+    for a, s in _zebra_sites(paved, lines):
+        span = paved[a].width_m / 2.0 - 0.8
+        off = -span
+        while off + ZEBRA_STRIPE_M <= span:
+            q = _quad(
+                lines[a], s - ZEBRA_DEPTH_M / 2, s + ZEBRA_DEPTH_M / 2, off, off + ZEBRA_STRIPE_M
+            )
+            parts.append((q, 0.0, PAINT_M, "line-white"))
+            off += ZEBRA_PITCH_M
     return parts
 
 

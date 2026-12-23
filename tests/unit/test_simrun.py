@@ -61,7 +61,7 @@ def test_replay_can_start_from_a_checkpoint_on_disk(made: tuple[Path, dict]) -> 
 def test_the_run_directory_has_its_files(made: tuple[Path, dict]) -> None:  # type: ignore[type-arg]
     out, record = made
     table = pq.read_table(out / "states.parquet")
-    assert table.column_names == ["tick", "car", "x", "y", "heading", "speed"]
+    assert table.column_names == ["tick", "kind", "agent", "x", "y", "heading", "speed"]
     ticks = sorted(set(table.column("tick").to_pylist()))
     assert ticks[0] == 0 and ticks[-1] == 500 and ticks[1] == 10  # every 10th tick
     assert table.num_rows == len(ticks) * record["cars"]
@@ -74,7 +74,7 @@ def test_a_command_acts_at_its_tick_and_not_before(tmp_path: Path) -> None:
         d = tmp_path / str(len(commands))
         simrun.run(GRAPH, 5, CFG, 130, d, commands=commands, keep_every=1)
         t = pq.read_table(d / "states.parquet").to_pandas()
-        return np.asarray(t[t.car == "car-0003"].sort_values("tick").speed.to_numpy())
+        return np.asarray(t[t.agent == "car-0003"].sort_values("tick").speed.to_numpy())
 
     free = speeds([])
     held = speeds([simrun.Command(120, "speed_factor", "car-0003", 0.0)])
@@ -160,16 +160,27 @@ def test_the_cli_runs_and_replays_a_run_on_a_generated_world(
 
     center = (32.55, 15.64)
     world = tmp_path / "w"
-    generate_world(world, center, 3, biomes.resolve("dense_urban", {"size_m": 1200.0}))
+    generate_world(world, center, 3, biomes.resolve("manila_quezon", {"size_m": 1200.0}))
     commands = tmp_path / "in.jsonl"
     commands.write_text('{"tick": 30, "kind": "speed_factor", "car": "car-0002", "value": 0.0}\n')
     out, args = tmp_path / "run", ["--json"]
     where = ["--center", str(center[0]), str(center[1]), "--size-m", "800"]
-    assert cli.main(["sim-run", str(world), *where, "--out", str(out), "--duration-s", "20",
-                     "--cars-per-km", "20", "--seed", "4", "--commands", str(commands), *args]
-                    ) == cli.ExitCode.OK  # fmt: skip
+    run_args = [
+        "sim-run",
+        str(world),
+        *where,
+        "--out",
+        str(out),
+        "--duration-s",
+        "20",
+        "--seed",
+        "4",
+    ]
+    run_args += ["--cars-per-km", "20", "--people-per-km", "40", "--commands", str(commands), *args]
+    assert cli.main(run_args) == cli.ExitCode.OK
     ran = json.loads(capsys.readouterr().out)["data"]
-    assert ran["cars"] > 5 and ran["ticks"] == 200
+    assert ran["cars"] > 5 and ran["people"] > 5 and ran["ticks"] == 200
+    assert ran["crossings"] > 0  # manila_quezon paints zebras
     assert cli.main(["sim-replay", str(world), str(out), *args]) == cli.ExitCode.OK
     assert json.loads(capsys.readouterr().out)["data"]["sim_sha256"] == ran["sim_sha256"]
     (out / "commands.jsonl").write_text("")

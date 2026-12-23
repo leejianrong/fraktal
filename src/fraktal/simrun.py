@@ -18,6 +18,7 @@ import dataclasses
 import hashlib
 import json
 from collections import defaultdict
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ import pyarrow.parquet as pq
 
 from fraktal.agents import SIM_DT, Graph, TrafficConfig
 from fraktal.log import emit
+from fraktal.markings import Zebra
 from fraktal.sim import SimConfig, World
 
 COMMAND_KINDS = ("speed_factor",)
@@ -57,6 +59,11 @@ def graph_sha256(graph: Graph) -> str:
         h.update(f"{e.u}|{e.v}|{e.road_class}|{e.width_m}".encode())
         h.update(np.ascontiguousarray(e.coords, dtype="float64").tobytes())
     return h.hexdigest()
+
+
+def crossings_sha256(crossings: Sequence[Zebra]) -> str:
+    """Hash of the crossings people may use, so a replay with other zebras is refused."""
+    return hashlib.sha256(repr([dataclasses.astuple(z) for z in crossings]).encode()).hexdigest()
 
 
 def parse_commands(
@@ -102,7 +109,8 @@ def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
 
 
 def _config_from(d: dict[str, Any]) -> SimConfig:
-    return SimConfig(**{**d, "traffic": TrafficConfig(**d["traffic"])})
+    walk = {"stop_s": tuple(d["stop_s"])}  # JSON gives a list back
+    return SimConfig(**{**d, **walk, "traffic": TrafficConfig(**d["traffic"])})
 
 
 def _checkpoint_path(out: Path, tick: int) -> Path:
@@ -113,8 +121,8 @@ def _save_checkpoint(out: Path, world: World) -> None:
     ck = world.checkpoint()
     path = _checkpoint_path(out, world.tick)
     path.parent.mkdir(parents=True, exist_ok=True)
-    np.savez(path, tick=ck["tick"], chain=np.frombuffer(ck["chain"], dtype="uint8"),
-             s=ck["s"], v=ck["v"], waited=ck["waited"], factor=ck["factor"])  # fmt: skip
+    arrays = {k: ck[k] for k in ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop")}
+    np.savez(path, tick=ck["tick"], chain=np.frombuffer(ck["chain"], dtype="uint8"), **arrays)
 
 
 def load_checkpoint(out: Path, tick: int) -> dict[str, Any]:
@@ -122,8 +130,8 @@ def load_checkpoint(out: Path, tick: int) -> dict[str, Any]:
     if not path.exists():
         raise RunError(f"no checkpoint at tick {tick} in {out}")
     with np.load(path, allow_pickle=False) as z:
-        return {"tick": int(z["tick"]), "chain": z["chain"].tobytes(), "s": z["s"], "v": z["v"],
-                "waited": z["waited"], "factor": z["factor"]}  # fmt: skip
+        names = ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop")
+        return {"tick": int(z["tick"]), "chain": z["chain"].tobytes(), **{k: z[k] for k in names}}
 
 
 def run(
@@ -134,6 +142,7 @@ def run(
     out: Path,
     *,
     commands: list[Command] | None = None,
+    crossings: Sequence[Zebra] = (),
     checkpoint_every: int = 600,
     keep_every: int = 10,
     meta: dict[str, Any] | None = None,
@@ -141,7 +150,7 @@ def run(
     """Run ``ticks`` steps, writing the run directory ``out``; returns the contents of run.json."""
     if ticks < 0 or checkpoint_every < 1 or keep_every < 1:
         raise RunError("ticks must not be negative; checkpoint_every and keep_every at least 1")
-    world = World(graph, seed, config)
+    world = World(graph, seed, config, crossings)
     commands = sorted(commands or [], key=lambda c: c.tick)  # stable: same-tick order is kept
     lines = [json.dumps(c.as_dict(), sort_keys=True) for c in commands]
     # a round trip through the parser is what rejects bad commands before anything runs
@@ -154,18 +163,25 @@ def run(
         by_tick[c.tick].append(c)
     writer: pq.ParquetWriter | None = None
     schema = pa.schema(
-        [("tick", pa.int32()), ("car", pa.string())]
+        [("tick", pa.int32()), ("kind", pa.string()), ("agent", pa.string())]
         + [(name, pa.float64()) for name in ("x", "y", "heading", "speed")]
     )
-    ids = pa.array(world.ids, type=pa.string())
+    kinds = [
+        ("car", world.ids, world.snapshot),
+        ("person", world.people_ids, world.people_snapshot),
+    ]
     try:
         writer = pq.ParquetWriter(out / "states.parquet", schema)
         for _ in range(ticks + 1):
-            if world.tick % keep_every == 0 and world.ids:
-                p = world.snapshot()
-                writer.write_table(pa.table(
-                    [pa.array(np.full(len(ids), world.tick, dtype="int32")), ids,
-                     p["x"], p["y"], p["heading"], p["speed"]], schema=schema))  # fmt: skip
+            if world.tick % keep_every == 0:
+                for kind, names, snapshot in kinds:
+                    if not names:
+                        continue
+                    p = snapshot()
+                    writer.write_table(pa.table(
+                        [pa.array(np.full(len(names), world.tick, dtype="int32")),
+                         pa.array([kind] * len(names)), pa.array(names),
+                         p["x"], p["y"], p["heading"], p["speed"]], schema=schema))  # fmt: skip
             if world.tick == ticks:
                 break
             if world.tick % checkpoint_every == 0 and world.tick > 0:
@@ -182,6 +198,8 @@ def run(
         "ticks": ticks,
         "dt": SIM_DT,
         "cars": len(world.ids),
+        "people": len(world.people_ids),
+        "crossings_sha256": crossings_sha256(crossings),
         "config": dataclasses.asdict(config),
         "keep_every": keep_every,
         "checkpoint_every": checkpoint_every,
@@ -207,7 +225,9 @@ def load_run(out: Path) -> dict[str, Any]:
     return record  # type: ignore[no-any-return]
 
 
-def replay(graph: Graph, out: Path, from_tick: int | None = None) -> dict[str, Any]:
+def replay(
+    graph: Graph, out: Path, from_tick: int | None = None, crossings: Sequence[Zebra] = ()
+) -> dict[str, Any]:
     """Rerun a run from its inputs alone and check it reaches the recorded ``sim_sha256``.
 
     With ``from_tick`` the replay starts at that checkpoint instead of tick 0.
@@ -222,7 +242,9 @@ def replay(graph: Graph, out: Path, from_tick: int | None = None) -> dict[str, A
     if hashlib.sha256(log.encode()).hexdigest() != record["commands_sha256"]:
         raise RunError("commands.jsonl was changed after the run")
     ticks = int(record["ticks"])
-    world = World(graph, int(record["seed"]), _config_from(record["config"]))
+    if crossings_sha256(crossings) != record["crossings_sha256"]:
+        raise RunError("the painted crossings differ from the ones the run was made with")
+    world = World(graph, int(record["seed"]), _config_from(record["config"]), crossings)
     if len(world.ids) != record["cars"]:
         raise RunError(f"the world has {len(world.ids)} cars, the run had {record['cars']}")
     by_tick: dict[int, list[Command]] = defaultdict(list)
@@ -235,7 +257,13 @@ def replay(graph: Graph, out: Path, from_tick: int | None = None) -> dict[str, A
         world.step()
     if world.sim_sha256 != record["sim_sha256"]:
         raise RunError(f"replay diverged: {world.sim_sha256} is not {record['sim_sha256']}")
-    return {"ok": True, "ticks": ticks, "cars": len(world.ids), "sim_sha256": world.sim_sha256}
+    return {
+        "ok": True,
+        "ticks": ticks,
+        "cars": len(world.ids),
+        "people": len(world.people_ids),
+        "sim_sha256": world.sim_sha256,
+    }
 
 
 __all__ = ["Command", "RunError", "graph_sha256", "load_checkpoint", "load_run", "parse_commands",

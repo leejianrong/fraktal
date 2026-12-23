@@ -19,6 +19,12 @@ _M2 = np.uint64(0x94D049BB133111EB)
 _S30, _S27, _S31, _S11 = np.uint64(30), np.uint64(27), np.uint64(31), np.uint64(11)
 _UNIT = 1.0 / 9007199254740992.0  # 2**-53
 
+# what a draw is for: the same car and tick must not give one answer to two questions
+PURPOSE_PATIENCE = 1  # how long a car waits at a crossing before it stops giving way
+PURPOSE_ROUTE = 2  # which way a person goes at a junction
+PURPOSE_STOP = 3  # whether a person stops to look or chat this tick
+PURPOSE_STOP_LEN = 4  # how long that stop lasts
+
 
 @njit(cache=True)
 def _mix(z: Any) -> Any:
@@ -29,10 +35,10 @@ def _mix(z: Any) -> Any:
 
 @njit(cache=True)
 def hash_u64(key: Any, agent: Any, tick: Any, purpose: Any) -> Any:
-    h = _mix(key + _G)
-    h = _mix(h ^ _mix(agent + _G))
-    h = _mix(h ^ _mix(tick + _G))
-    return _mix(h ^ _mix(purpose + _G))
+    h = _mix(np.uint64(key) + _G)
+    h = _mix(h ^ _mix(np.uint64(agent) + _G))
+    h = _mix(h ^ _mix(np.uint64(tick) + _G))
+    return _mix(h ^ _mix(np.uint64(purpose) + _G))
 
 
 @njit(cache=True)
@@ -51,4 +57,18 @@ def uniform(key: int, agents: Any, tick: int, purpose: int) -> np.ndarray[Any, A
     return _uniform_many(np.uint64(key), ids, np.uint64(tick), np.uint64(purpose))
 
 
-__all__ = ["hash_u64", "uniform"]
+@njit(cache=True)
+def unit(key: Any, agent: Any, tick: Any, purpose: Any) -> Any:
+    """One draw in [0, 1), for use inside other numba kernels."""
+    return float(hash_u64(key, agent, tick, purpose) >> _S11) * _UNIT
+
+
+__all__ = [
+    "PURPOSE_PATIENCE",
+    "PURPOSE_ROUTE",
+    "PURPOSE_STOP",
+    "PURPOSE_STOP_LEN",
+    "hash_u64",
+    "uniform",
+    "unit",
+]

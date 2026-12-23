@@ -564,6 +564,16 @@ def _traffic_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
 
 
+def _sim_crossings(world: Path, roads: Any, bounds: Any) -> list[Any]:
+    """The zebra crossings the scene draws for this world's roads: where people may cross."""
+    from fraktal import blender_export, markings
+
+    biome = json.loads((world / "world.json").read_text()).get("biome", "")
+    return markings.zebra_crossings(
+        blender_export._marking_roads(roads, 0.0, 0.0, bounds[2]), biome
+    )
+
+
 def _sim_run(args: argparse.Namespace) -> Result:
     from fraktal import sim, simrun
 
@@ -575,11 +585,16 @@ def _sim_run(args: argparse.Namespace) -> Result:
             cars_per_km=args.cars_per_km, drive_side=args.drive_side or world_side
         )
         graph = agents.build_graph(roads, bounds, traffic)
-        config = sim.SimConfig(traffic=traffic, duration_s=args.duration_s)
+        crossings = _sim_crossings(args.world, roads, bounds)
+        config = sim.SimConfig(
+            traffic=traffic, duration_s=args.duration_s, people_per_km=args.people_per_km
+        )
         ticks = int(round(args.duration_s / agents.SIM_DT))
         commands = (
             simrun.parse_commands(
-                args.commands.read_text(), sim.World(graph, args.seed, config).ids, ticks,
+                args.commands.read_text(),
+                sim.World(graph, args.seed, config, crossings).ids,
+                ticks,
                 str(args.commands),
             )
             if args.commands
@@ -591,18 +606,24 @@ def _sim_run(args: argparse.Namespace) -> Result:
             "size_m": args.size_m,
         }
         record = simrun.run(
-            graph, args.seed, config, ticks, args.out, commands=commands,
+            graph, args.seed, config, ticks, args.out, commands=commands, crossings=crossings,
             checkpoint_every=args.checkpoint_every, keep_every=args.keep_every, meta=meta,
         )  # fmt: skip
     except (OSError, ValueError) as err:  # RunError and AgentError are ValueErrors
         raise CliError(ExitCode.FAILURE, "sim_run_failed", str(err)) from err
     data = {
         "cars": record["cars"],
+        "people": record["people"],
+        "crossings": len(crossings),
         "ticks": record["ticks"],
         "sim_sha256": record["sim_sha256"],
         "files": ["run.json", "commands.jsonl", "states.parquet", "checkpoints/"],
     }
-    return Result(data, f"{data['cars']} cars, {data['ticks']} ticks: {data['sim_sha256']}")
+    return Result(
+        data,
+        f"{data['cars']} cars, {data['people']} people, {data['ticks']} ticks: "
+        f"{data['sim_sha256']}",
+    )
 
 
 def _sim_run_args(parser: argparse.ArgumentParser) -> None:
@@ -613,6 +634,9 @@ def _sim_run_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--duration-s", type=float, default=60.0)
     parser.add_argument("--cars-per-km", type=float, default=6.0)
+    parser.add_argument(
+        "--people-per-km", type=float, default=0.0, help="walkers; they cross at zebras"
+    )
     parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
     parser.add_argument("--commands", type=Path, help="a commands.jsonl of tick-stamped inputs")
     parser.add_argument("--checkpoint-every", type=int, default=600, help="ticks (0.1 s each)")
@@ -630,10 +654,15 @@ def _sim_replay(args: argparse.Namespace) -> Result:
             args.world, (meta["center"][0], meta["center"][1]), meta["size_m"]
         )
         graph = agents.build_graph(roads, bounds, traffic)
-        result = simrun.replay(graph, args.run, args.from_tick)
+        crossings = _sim_crossings(args.world, roads, bounds)
+        result = simrun.replay(graph, args.run, args.from_tick, crossings)
     except (OSError, ValueError, KeyError) as err:
         raise CliError(ExitCode.FAILURE, "sim_replay_failed", str(err)) from err
-    return Result(result, f"replay matches: {result['cars']} cars, {result['ticks']} ticks")
+    return Result(
+        result,
+        f"replay matches: {result['cars']} cars, {result['people']} people, "
+        f"{result['ticks']} ticks",
+    )
 
 
 def _sim_replay_args(parser: argparse.ArgumentParser) -> None:
