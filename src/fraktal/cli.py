@@ -574,21 +574,29 @@ def _sim_crossings(world: Path, roads: Any, bounds: Any) -> list[Any]:
     )
 
 
+def _sim_setup(args: argparse.Namespace) -> tuple[Any, list[Any], Any, dict[str, Any]]:
+    """The road graph, zebras, config and run metadata that ``sim-run`` and ``sim-serve`` share."""
+    from fraktal import sim
+
+    roads, bounds, world_side = agents.tile_roads(
+        args.world, (args.center[0], args.center[1]), args.size_m
+    )
+    traffic = agents.TrafficConfig(
+        cars_per_km=args.cars_per_km, drive_side=args.drive_side or world_side
+    )
+    graph = agents.build_graph(roads, bounds, traffic)
+    config = sim.SimConfig(
+        traffic=traffic, duration_s=args.duration_s, people_per_km=args.people_per_km
+    )
+    meta = {"world": str(args.world), "center": list(args.center), "size_m": args.size_m}
+    return graph, _sim_crossings(args.world, roads, bounds), config, meta
+
+
 def _sim_run(args: argparse.Namespace) -> Result:
     from fraktal import sim, simrun
 
     try:
-        roads, bounds, world_side = agents.tile_roads(
-            args.world, (args.center[0], args.center[1]), args.size_m
-        )
-        traffic = agents.TrafficConfig(
-            cars_per_km=args.cars_per_km, drive_side=args.drive_side or world_side
-        )
-        graph = agents.build_graph(roads, bounds, traffic)
-        crossings = _sim_crossings(args.world, roads, bounds)
-        config = sim.SimConfig(
-            traffic=traffic, duration_s=args.duration_s, people_per_km=args.people_per_km
-        )
+        graph, crossings, config, meta = _sim_setup(args)
         ticks = int(round(args.duration_s / agents.SIM_DT))
         commands = (
             simrun.parse_commands(
@@ -600,11 +608,6 @@ def _sim_run(args: argparse.Namespace) -> Result:
             if args.commands
             else []
         )  # fmt: skip
-        meta = {
-            "world": str(args.world),
-            "center": list(args.center),
-            "size_m": args.size_m,
-        }
         record = simrun.run(
             graph, args.seed, config, ticks, args.out, commands=commands, crossings=crossings,
             checkpoint_every=args.checkpoint_every, keep_every=args.keep_every, meta=meta,
@@ -626,7 +629,41 @@ def _sim_run(args: argparse.Namespace) -> Result:
     )
 
 
-def _sim_run_args(parser: argparse.ArgumentParser) -> None:
+def _sim_serve(args: argparse.Namespace) -> Result:
+    import asyncio
+
+    try:
+        from fraktal import simrun, simserve
+    except ImportError as err:  # websockets lives in the `sim` dependency group
+        raise CliError(
+            ExitCode.FAILURE, "sim_serve_failed", f"{err}; install it with `uv sync --group sim`"
+        ) from err
+    try:
+        graph, crossings, config, meta = _sim_setup(args)
+        writer = simrun.RunWriter(
+            graph, args.seed, config, args.out, crossings,
+            checkpoint_every=args.checkpoint_every, keep_every=args.keep_every, meta=meta,
+        )  # fmt: skip
+        session = simserve.Session(
+            writer, tick_s=args.tick_s, max_ticks=int(round(args.duration_s / agents.SIM_DT)),
+            wait_for_client=not args.no_wait,
+        )  # fmt: skip
+        record = asyncio.run(simserve.serve_session(session, args.host, args.port))
+    except (OSError, ValueError) as err:
+        raise CliError(ExitCode.FAILURE, "sim_serve_failed", str(err)) from err
+    data = {"ticks": record["ticks"], "sim_sha256": record["sim_sha256"], "run": str(args.out)}
+    return Result(data, f"session over after {data['ticks']} ticks: {data['sim_sha256']}")
+
+
+def _sim_serve_args(parser: argparse.ArgumentParser) -> None:
+    _sim_common_args(parser)
+    parser.add_argument("--host", default="127.0.0.1", help="no auth: keep it on localhost")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--tick-s", type=float, default=agents.SIM_DT, help="real seconds a tick")
+    parser.add_argument("--no-wait", action="store_true", help="step before any client connects")
+
+
+def _sim_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("world", type=Path, help="a world directory (from `fraktal generate`)")
     parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"), required=True)
     parser.add_argument("--out", type=Path, required=True, help="run directory to write")
@@ -638,9 +675,13 @@ def _sim_run_args(parser: argparse.ArgumentParser) -> None:
         "--people-per-km", type=float, default=0.0, help="walkers; they cross at zebras"
     )
     parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
-    parser.add_argument("--commands", type=Path, help="a commands.jsonl of tick-stamped inputs")
     parser.add_argument("--checkpoint-every", type=int, default=600, help="ticks (0.1 s each)")
     parser.add_argument("--keep-every", type=int, default=10, help="ticks between saved states")
+
+
+def _sim_run_args(parser: argparse.ArgumentParser) -> None:
+    _sim_common_args(parser)
+    parser.add_argument("--commands", type=Path, help="a commands.jsonl of tick-stamped inputs")
 
 
 def _sim_replay(args: argparse.Namespace) -> Result:
@@ -1412,6 +1453,7 @@ ARGS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "render3d-batch": _render3d_batch_args,
     "traffic": _traffic_args,
     "sim-run": _sim_run_args,
+    "sim-serve": _sim_serve_args,
     "sim-replay": _sim_replay_args,
     "demo": _demo_args,
     "scene": _scene_args,
@@ -1438,6 +1480,7 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "render3d-batch": ("Render many tiles of a world, resumable", _render3d_batch),
     "traffic": ("Simulate cars on a tile's roads and map their paths", _traffic),
     "sim-run": ("Run the stepped car simulation and write a run directory", _sim_run),
+    "sim-serve": ("Serve a live simulation session over WebSocket", _sim_serve),
     "sim-replay": ("Replay a run from its logs and check its hash", _sim_replay),
     "demo": ("Write a one-file browser demo you can drive around in", _demo),
     "scene": ("Export a tile for the Godot viewer (no Blender)", _scene),

@@ -330,6 +330,32 @@ at where the cars are now), then the cars move, stopping for anyone standing on 
 - **Still open.** Cars that cross each other at a junction still pass close (priority junctions are
   the slice-1 rule); nobody despawns, so walkers turn round at the tile edge; no signals.
 
+## Status after FRK-197 (2026-12-23): the sim server
+
+`fraktal sim-serve WORLD --center LON LAT --out RUN [--port 8765]` runs one live session: the world
+steps at real time (`--tick-s`, 0.1 s by default; it waits for the first viewer unless `--no-wait`),
+and every connected client gets a binary snapshot each tick. The code is `fraktal.simserve`;
+`simrun.RunWriter` (split out of `simrun.run`) writes the run directory incrementally, so a live
+session is an ordinary run.
+
+- **Wire format.** One JSON `hello` (tick, counts, field names, the command lead), then a frame per
+  tick: `FSN1`, tick, car count, person count, and four float32 arrays (x, y, heading, speed) for
+  cars and then for people: 16 bytes an agent, so 5,000 agents at 10 Hz is 0.8 MB/s (the plan's
+  estimate of 20 bytes was a little high). Agents are identified by index (`car-0007`).
+- **Commands.** A client sends `{"kind": "speed_factor", "car": "car-0003", "value": 0}`; the server
+  stamps it for the tick two ahead, appends it to `commands.jsonl`, and acks with the tick. Bad JSON,
+  a binary message, an unknown car or kind or an out-of-range value gets `{"error": ...}` and leaves
+  the log alone.
+- **Replay.** When the session ends (its last tick, or Ctrl-C) it writes `run.json`, and
+  `fraktal sim-replay` reproduces its `sim_sha256` including the live commands (tested over a real
+  socket and through the CLI as a subprocess).
+- **Security.** No authentication, so it binds to localhost by default. The hosted demo (FRK-204)
+  needs origin checks, per-visitor sessions and a cap before it faces the internet.
+- **Dependency.** `websockets` (BSD-3-Clause, pure Python) in a new `sim` dependency group, included
+  in `dev`, so `uv sync --group sim --no-dev` gives a runtime install of just the server.
+- **Not yet.** One session per process; no player avatar (a client can only slow or hold a car, as in
+  slice 2); no delta encoding. The Godot client is FRK-184.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
