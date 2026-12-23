@@ -304,6 +304,32 @@ cross a road only on a painted zebra.
 - Not yet (FRK-185b): cars do not slow for people and people do not wait for a gap, so people can
   still step in front of a car. Walkers also never leave the tile (they turn round at its edge).
 
+## Status after FRK-185b (2026-12-23): cars and people react to each other
+
+Cars give way to people on a zebra and people wait for a gap. Each tick people move first (looking
+at where the cars are now), then the cars move, stopping for anyone standing on a crossing.
+
+- **Cars.** `simstep` takes the list of busy crossings (`World._busy_crossings`: any crossing with
+  a person on its arc). A car driving along that road (heading within about 37 degrees of the zebra's
+  road, in a lane the zebra spans) treats the stop line, half the stripe depth plus half a metre
+  ahead of its bumper, as a standing obstacle and brakes with the same Intelligent Driver Model as
+  for a car ahead. A car already over the stripes carries on and clears them.
+- **People.** At the end of a footpath, a person about to take a crossing waits at the kerb until no
+  car on that road is inside its comfortable stopping distance (2 s plus braking at 3 m/s^2 plus 4 m),
+  or sits on the stripes. After `assertive_s` (8 s) they step out whenever a car can still stop at
+  full braking (0.5 s plus braking at 5 m/s^2 plus 4 m). A stopped car does not block them.
+- **Tests** (`test_crossing_behaviour.py`): a car stops at the line for a person on the crossing and
+  goes on when they leave; cars queue behind it without touching; a person waits for a passing car;
+  an assertive person steps out in the smaller gap and the car stops at the line the whole time; over 5
+  simulated minutes of 40 cars and 120 people per km at a busy junction no car and person ever
+  overlap, people crossed, and cars stopped for them. With yielding switched off the same tests fail.
+- **Speed.** 2,880 cars and 9,600 people on a 2 km grid take 18.5 ms a step (15.5 ms without
+  people), well inside real time.
+- **Cost of a wait.** A person at a kerb scans every car once a tick; fine at these sizes, but a
+  neighbour grid for it is the first thing to add if a square of thousands of waiters ever matters.
+- **Still open.** Cars that cross each other at a junction still pass close (priority junctions are
+  the slice-1 rule); nobody despawns, so walkers turn round at the tile edge; no signals.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

@@ -49,6 +49,7 @@ class SimConfig:
     walk_spread: float = 0.2  # each person's pace is the walking speed times 1 +- this
     stops_per_min: float = 2.0  # how often someone stops (to chat, look, wait)
     stop_s: tuple[float, float] = (2.0, 8.0)  # how long a stop lasts
+    assertive_s: float = 8.0  # after this long at a kerb a person steps out in a smaller gap
 
 
 def _join(parts: list[np.ndarray[Any, Any]]) -> np.ndarray[Any, Any]:
@@ -115,6 +116,17 @@ class World:
         self.p_pos = np.zeros(count)
         self.p_stop = np.zeros(count)  # seconds a person still has to stand
         self.p_pace = np.zeros(count)
+        self.p_next = np.full(count, -1, dtype="int64")  # crossing arc a person waits to take
+        self.p_wait = np.zeros(count)  # seconds they have waited for a gap
+        z = self.crossings
+        self._zebras = (
+            np.array([c.x for c in z]),
+            np.array([c.y for c in z]),
+            np.array([c.tx for c in z]),
+            np.array([c.ty for c in z]),
+            np.array([c.road_width_m / 2.0 for c in z]),
+            np.array([c.depth_m for c in z]),
+        )
         if self.net is None:
             return
         rng = substream(self.seed, "pedestrians")
@@ -136,20 +148,26 @@ class World:
         return self._chain.hex()
 
     def step(self, n: int = 1) -> None:
+        """Advance ``n`` ticks. Each: people move (looking at where the cars are now), then the
+        cars move (stopping for anyone now standing on a crossing)."""
         tc = self.config.traffic
         for _ in range(n):
+            busy = None
+            if self.net is not None:
+                cars = (*self.car_positions(), self.v)
+                walkstep.step_people(
+                    self.p_arc, self.p_pos, self.p_stop, self.p_pace, self.p_next, self.p_wait,
+                    self.net, cars, self._zebras, key=self.key, tick=self.tick, dt=SIM_DT,
+                    stops_per_min=self.config.stops_per_min, stop_s=self.config.stop_s,
+                    assertive_s=self.config.assertive_s,
+                )  # fmt: skip
+                busy = self._busy_crossings()
             simstep.step_cars(
                 self.s, self.v, self.waited, self._patience, self.factor,
                 self._off, self._rxy, self._rhead, self._rprof, self._rrank, self._lens,
                 ds=GRID_M, dt=SIM_DT, accel=tc.max_accel, comfort_brake=tc.comfort_brake,
-                max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m,
+                max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m, busy=busy,
             )  # fmt: skip
-            if self.net is not None:
-                walkstep.step_people(
-                    self.p_arc, self.p_pos, self.p_stop, self.p_pace, self.net, key=self.key,
-                    tick=self.tick, dt=SIM_DT, stops_per_min=self.config.stops_per_min,
-                    stop_s=self.config.stop_s,
-                )  # fmt: skip
             self.tick += 1
             h = hashlib.sha256(self._chain)
             h.update(self.tick.to_bytes(8, "little"))
@@ -157,7 +175,7 @@ class World:
             h.update(self.v.tobytes())
             h.update(self.waited.tobytes())
             h.update(self.factor.tobytes())
-            for a in (self.p_arc, self.p_pos, self.p_stop):
+            for a in (self.p_arc, self.p_pos, self.p_stop, self.p_next, self.p_wait):
                 h.update(a.tobytes())
             self._chain = h.digest()
 
@@ -172,23 +190,26 @@ class World:
 
     def snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
         """Position, heading (radians anticlockwise from east) and speed of every car now."""
-        n = len(self.ids)
-        x, y, head = np.empty(n), np.empty(n), np.empty(n)
-        for i in range(n):  # one interpolation per car, not a hot loop
-            a, b = self._off[i], self._off[i + 1]
-            at = np.minimum(self.s[i] / GRID_M, b - a - 1.0)
-            k = int(at)
-            w = at - k
-            k2 = min(k + 1, b - a - 1)
-            x[i] = self._rxy[a + k, 0] * (1 - w) + self._rxy[a + k2, 0] * w
-            y[i] = self._rxy[a + k, 1] * (1 - w) + self._rxy[a + k2, 1] * w
-            head[i] = self._rhead[a + k] * (1 - w) + self._rhead[a + k2] * w
+        x, y, head = self.car_positions()
         return {
             "x": x,
             "y": y,
             "heading": (head + math.pi) % (2 * math.pi) - math.pi,
             "speed": self.v.copy(),
         }
+
+    def car_positions(self) -> tuple[np.ndarray[Any, Any], ...]:
+        """x, y and heading (unwrapped) of every car now."""
+        return simstep.car_positions(self.s, self._off, self._rxy, self._rhead, self._lens, GRID_M)
+
+    def _busy_crossings(self) -> tuple[np.ndarray[Any, Any], ...] | None:
+        """The crossings someone is standing on right now (cars stop for these)."""
+        assert self.net is not None
+        on = self.net.arc_kind[self.p_arc] == walknet.CROSS
+        if not on.any():
+            return None
+        ks = np.unique(self.net.arc_cross[self.p_arc[on]])
+        return tuple(a[ks] for a in self._zebras)
 
     def people_snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
         """Position, heading and speed (0 while standing) of every person now."""
@@ -205,7 +226,7 @@ class World:
         a, b = net.pts[first + k], net.pts[first + k + 1]
         xy = a * (1 - w) + b * w
         head = np.arctan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0])
-        speed = np.where(self.p_stop > 0.0, 0.0, self.p_pace)
+        speed = np.where((self.p_stop > 0.0) | (self.p_next >= 0), 0.0, self.p_pace)
         assert xy.shape == (n, 2)
         return {"x": xy[:, 0], "y": xy[:, 1], "heading": head, "speed": speed}
 
@@ -221,6 +242,8 @@ class World:
             "p_arc": self.p_arc.copy(),
             "p_pos": self.p_pos.copy(),
             "p_stop": self.p_stop.copy(),
+            "p_next": self.p_next.copy(),
+            "p_wait": self.p_wait.copy(),
         }
 
     def restore(self, state: dict[str, Any]) -> None:
@@ -229,11 +252,8 @@ class World:
         self.tick, self._chain = int(state["tick"]), bytes(state["chain"])
         self.s[:], self.v[:], self.waited[:] = state["s"], state["v"], state["waited"]
         self.factor[:] = state["factor"]
-        self.p_arc[:], self.p_pos[:], self.p_stop[:] = (
-            state["p_arc"],
-            state["p_pos"],
-            state["p_stop"],
-        )
+        for name in ("p_arc", "p_pos", "p_stop", "p_next", "p_wait"):
+            getattr(self, name)[:] = state[name]
 
 
 __all__ = ["PURPOSE_PATIENCE", "SimConfig", "World", "run_key"]
