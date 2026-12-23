@@ -1,7 +1,7 @@
 # Plan: live and offline simulation of mass multi-agent worlds (FRK-191)
 
 Written 2026-12-23, planning only, no code. Jian answered the four review questions the same day (see
-"Decisions" at the end); the ADRs stay Proposed until he accepts them. Decisions are in
+"Decisions" at the end); he accepted both ADRs the same day. Decisions are in
 [ADR-0016](../adr/0016-one-python-simulation-core-stepped-and-streamed-to-viewers.md) (engine and
 architecture) and [ADR-0017](../adr/0017-simulation-determinism-counter-based-randomness-and-a-decision-log.md)
 (determinism and LLM replay). Cards FRK-184 and FRK-185 are folded in as slices 4 and 3.

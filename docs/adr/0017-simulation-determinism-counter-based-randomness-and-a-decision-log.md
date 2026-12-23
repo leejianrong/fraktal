@@ -1,6 +1,6 @@
 # ADR-0017: Simulation determinism: counter-based randomness, a command log and an LLM decision log
 
-- Status: Proposed (2026-12-23, awaiting Jian's review)
+- Status: Accepted (2026-12-23, Jian)
 - Date: 2026-12-23
 - Deciders: Jian
 - Plan: [docs/research/multi-agent-simulation-plan.md](../research/multi-agent-simulation-plan.md)

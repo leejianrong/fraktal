@@ -1,6 +1,6 @@
 # ADR-0016: One Python simulation core, stepped and streamed to viewers; the live sandbox and the dataset generator are the same engine
 
-- Status: Proposed (2026-12-23, awaiting Jian's review)
+- Status: Accepted (2026-12-23, Jian)
 - Date: 2026-12-23
 - Deciders: Jian
 - Plan: [docs/research/multi-agent-simulation-plan.md](../research/multi-agent-simulation-plan.md)
