@@ -106,13 +106,13 @@ class Session:
             if str(raw.get("kind", "")).startswith("avatar"):
                 raw.setdefault("car", AVATAR)
             raw["tick"] = self.world.tick + COMMAND_LEAD_TICKS
-            command = parse_command(raw, set(self.world.ids), "message")
-            if command.kind != "speed_factor" and self._avatar_owner not in (None, sender):
+            command = parse_command(raw, set(self.world.ids), "message", set(self.world.group_ids))
+            if command.kind.startswith("avatar") and self._avatar_owner not in (None, sender):
                 raise RunError("the avatar is being driven by another client")
             self.writer.schedule(command)
         except (ValueError, KeyError, TypeError) as err:  # RunError is a ValueError
             return {"error": str(err) or type(err).__name__}
-        if command.kind != "speed_factor":
+        if command.kind.startswith("avatar"):
             self._avatar_owner = sender if command.kind == "avatar" else None
         return {"ack": command.as_dict()}
 

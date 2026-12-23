@@ -113,11 +113,13 @@ class Tracks:
     speed: np.ndarray[Any, Any]
     kind: str = "car"
     z: np.ndarray[Any, Any] | None = None  # (N, T) height above the ground, for flying agents
+    attrs: dict[str, list[str]] | None = None  # a label per agent: "group", "role" (FRK-199)
 
     def as_dict(self) -> dict[str, Any]:
         extra = {"z": np.round(self.z, 3).tolist()} if self.z is not None else {}
         return {
             **extra,
+            **({"attrs": self.attrs} if self.attrs else {}),
             "kind": self.kind,
             "ids": self.ids,
             "t": np.round(self.t, 4).tolist(),
@@ -139,6 +141,7 @@ def tracks_from_dict(d: dict[str, Any]) -> Tracks:
         np.array(d["speed"], dtype="float64").reshape(len(d["ids"]), -1),
         kind=str(d.get("kind", "car")),
         z=None if z is None else np.array(z, dtype="float64").reshape(len(d["ids"]), -1),
+        attrs=d.get("attrs"),
     )  # fmt: skip
 
 
@@ -167,7 +170,7 @@ def load_baked(baked: Any, times: Any) -> tuple[Tracks, Tracks | None, str]:
         n = len(want)
         z = None if t.z is None else t.z[:, :n]
         return Tracks(t.ids, t.t[:n], t.x[:, :n], t.y[:, :n], t.heading[:, :n], t.speed[:, :n],
-                      t.kind, z)  # fmt: skip
+                      t.kind, z, t.attrs)  # fmt: skip
 
     people = None
     if (folder / "people.json").is_file():

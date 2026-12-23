@@ -33,8 +33,16 @@ from fraktal.agents import (
 )
 from fraktal.ids import substream
 from fraktal.kernels import simrng, simstep, traffic, walkstep
-from fraktal.kernels.simrng import PURPOSE_PATIENCE
+from fraktal.kernels.simrng import PURPOSE_GROUP, PURPOSE_GROUP_SIZE, PURPOSE_PATIENCE
 from fraktal.markings import Zebra
+
+PEOPLE_STATE = (  # what a step changes about people: hashed, checkpointed, restored
+    "p_arc", "p_pos", "p_stop", "p_next", "p_wait",
+    "p_dstart", "p_goal", "p_trail_arc", "p_trail_d0",
+)  # fmt: skip
+TRAIL_ARCS = 24  # arcs a group leader remembers: far more than a formation is long
+GAP_M, ROW_M, LATERAL_M = 1.0, 1.2, 0.7  # a group's formation: first row, row spacing, half width
+MAX_GOAL_M = 60.0  # a group goal must be this close to a footpath corner
 
 
 @dataclass(frozen=True)
@@ -50,6 +58,8 @@ class SimConfig:
     stops_per_min: float = 2.0  # how often someone stops (to chat, look, wait)
     stop_s: tuple[float, float] = (2.0, 8.0)  # how long a stop lasts
     assertive_s: float = 8.0  # after this long at a kerb a person steps out in a smaller gap
+    group_share: float = 0.0  # fraction of the people who lead a group (FRK-199)
+    group_size: tuple[int, int] = (2, 5)  # people in a group, leader included
 
 
 def _join(parts: list[np.ndarray[Any, Any]]) -> np.ndarray[Any, Any]:
@@ -105,6 +115,7 @@ class World:
         self.crossings = list(crossings)
         self.avatar = np.zeros((0, 4))  # x, y, heading, speed of the player's car, if there is one
         self._init_people(graph, n)
+        self._init_groups()
         self.tick = 0
         self._chain = hashlib.sha256(f"fraktal-sim-1|{self.key}|{n}".encode()).digest()
 
@@ -139,6 +150,67 @@ class World:
         self.p_pos = rng.uniform(0.0, 1.0, count) * self.net.arc_len[self.p_arc]
         self.p_pace = c.walk_speed_mps * (1.0 + c.walk_spread * rng.uniform(-1.0, 1.0, count))
 
+    def _init_groups(self) -> None:
+        """Some people walk as a group: a leader and members who keep a formation behind them.
+
+        Group by group in index order: a person leads one with chance ``group_share`` (a hash of
+        the run key), and the next ``size - 1`` people join. The group goes at its slowest
+        member's pace. Members stand at ``GAP_M`` plus a row each two behind the leader, one each
+        side (``LATERAL_M``): pairs abreast.
+        """
+        n, c = len(self.people_ids), self.config
+        lo, hi = c.group_size
+        if not 0.0 <= c.group_share <= 1.0 or not 2 <= lo <= hi:
+            raise AgentError("group_share is 0 to 1 and group_size is (low, high) with low >= 2")
+        self.p_lead = np.full(n, -1, dtype="int64")  # own index: leader; another: their leader
+        self.p_gap = np.zeros(n)  # metres of path behind the leader
+        self.p_lat = np.zeros(n)  # metres to the left of the path (negative: right)
+        self.p_group = np.full(n, -1, dtype="int64")
+        self.p_goal = np.full(n, -1, dtype="int64")  # a leader's goal node; -1 none, -2 arrived
+        self.p_dstart = np.zeros(n)  # metres walked when the person entered their current arc
+        self.p_trail_arc = np.repeat(self.p_arc[:, None], TRAIL_ARCS, axis=1)
+        self.p_trail_d0 = np.zeros((n, TRAIL_ARCS))
+        self.group_ids: list[str] = []
+        self.group_leader: list[int] = []
+        self._goal_cache: dict[int, np.ndarray[Any, Any]] = {}
+        self._goal_set: tuple[int, ...] = ()
+        self._goal_tables: tuple[np.ndarray[Any, Any], np.ndarray[Any, Any]] = (
+            np.zeros(0, dtype="int64"),
+            np.zeros((0, 0)),
+        )
+        if n == 0 or c.group_share == 0.0:
+            return
+        who = np.arange(n)
+        starts = simrng.uniform(self.key, who, 0, PURPOSE_GROUP) < c.group_share
+        sizes = lo + np.minimum(
+            (simrng.uniform(self.key, who, 0, PURPOSE_GROUP_SIZE) * (hi - lo + 1)).astype("int64"),
+            hi - lo,
+        )
+        i = 0
+        while i < n:
+            size = min(int(sizes[i]), n - i)
+            if not starts[i] or size < 2:
+                i += 1
+                continue
+            g = len(self.group_ids)
+            self.group_ids.append(f"group-{g:04d}")
+            self.group_leader.append(i)
+            for slot in range(size):
+                m = i + slot
+                self.p_lead[m], self.p_group[m] = i, g
+                if slot:
+                    self.p_gap[m] = GAP_M + ROW_M * ((slot - 1) // 2)
+                    self.p_lat[m] = LATERAL_M if slot % 2 else -LATERAL_M
+            self.p_pace[i : i + size] = self.p_pace[i : i + size].min()
+            i += size
+        assert self.net is not None
+        for lead in self.group_leader:  # start in formation, not scattered
+            span = float(self.p_gap[self.p_lead == lead].max())
+            self.p_pos[lead] = min(max(self.p_pos[lead], span), self.net.arc_len[self.p_arc[lead]])
+            for member in np.flatnonzero((self.p_lead == lead) & (who != lead)):
+                self.p_arc[member] = self.p_arc[lead]
+                self.p_pos[member] = max(self.p_pos[lead] - self.p_gap[member], 0.0)
+
     @property
     def t(self) -> float:
         return self.tick * SIM_DT
@@ -165,7 +237,8 @@ class World:
                 )
                 walkstep.step_people(
                     self.p_arc, self.p_pos, self.p_stop, self.p_pace, self.p_next, self.p_wait,
-                    self.net, cars, self._zebras, key=self.key, tick=self.tick, dt=SIM_DT,
+                    self._group_arrays(), self.net, cars, self._zebras,
+                    key=self.key, tick=self.tick, dt=SIM_DT,
                     stops_per_min=self.config.stops_per_min, stop_s=self.config.stop_s,
                     assertive_s=self.config.assertive_s,
                 )  # fmt: skip
@@ -184,8 +257,9 @@ class World:
             h.update(self.v.tobytes())
             h.update(self.waited.tobytes())
             h.update(self.factor.tobytes())
-            for a in (self.p_arc, self.p_pos, self.p_stop, self.p_next, self.p_wait, self.avatar):
-                h.update(a.tobytes())
+            for name in PEOPLE_STATE:
+                h.update(getattr(self, name).tobytes())
+            h.update(self.avatar.tobytes())
             self._chain = h.digest()
 
     def speed_factor(self, car: str, value: float) -> None:
@@ -196,6 +270,50 @@ class World:
             self.factor[self.ids.index(car)] = value
         except ValueError:
             raise AgentError(f"no such car: {car}") from None
+
+    def _group_arrays(self) -> dict[str, np.ndarray[Any, Any]]:
+        """The group state the walking kernel reads and writes, with the distances to each goal."""
+        active = tuple(sorted({int(g) for g in self.p_goal if g >= 0}))
+        if active != self._goal_set:
+            assert self.net is not None
+            for node in active:
+                if node not in self._goal_cache:
+                    self._goal_cache[node] = self.net.distances_to(node)
+            rows = [self._goal_cache[node] for node in active]
+            self._goal_tables = (
+                np.array(active, dtype="int64"),
+                np.vstack(rows) if rows else np.zeros((0, len(self.net.node_xy))),
+            )
+            self._goal_set = active
+        return {
+            "lead": self.p_lead, "gap": self.p_gap, "dstart": self.p_dstart, "goal": self.p_goal,
+            "trail_arc": self.p_trail_arc, "trail_d0": self.p_trail_d0,
+            "goal_nodes": self._goal_tables[0], "goal_dist": self._goal_tables[1],
+        }  # fmt: skip
+
+    def group_goal(self, group: str, x: float, y: float) -> None:
+        """Command: the group's leader heads for the footpath corner nearest ``(x, y)``, and the
+        group stays there (members stay in formation behind). Another goal replaces it."""
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a goal must be finite")
+        try:
+            leader = self.group_leader[self.group_ids.index(group)]
+        except ValueError:
+            raise AgentError(f"no such group: {group}") from None
+        assert self.net is not None
+        node, away = self.net.nearest_node(x, y)
+        if away > MAX_GOAL_M:
+            raise AgentError(f"no footpath corner within {MAX_GOAL_M:g} m of ({x:g}, {y:g})")
+        self.p_goal[leader] = node
+
+    def people_attributes(self) -> dict[str, list[str]]:
+        """Each person's group ("" if alone) and role (leader, member or walker): track labels."""
+        group = [self.group_ids[g] if g >= 0 else "" for g in self.p_group]
+        role = [
+            "walker" if lead < 0 else "leader" if lead == i else "member"
+            for i, lead in enumerate(self.p_lead)
+        ]
+        return {"group": group, "role": role}
 
     def set_avatar(self, x: float, y: float, heading: float, speed: float) -> None:
         """Command: the player's car is here, pointing and moving so (tile metres, radians)."""
@@ -244,9 +362,13 @@ class World:
         a, b = net.pts[first + k], net.pts[first + k + 1]
         xy = a * (1 - w) + b * w
         head = np.arctan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0])
-        speed = np.where((self.p_stop > 0.0) | (self.p_next >= 0), 0.0, self.p_pace)
+        lead = np.where(self.p_lead >= 0, self.p_lead, np.arange(n))  # a member goes as they go
+        halted = (self.p_stop[lead] > 0.0) | (self.p_next[lead] >= 0) | (self.p_goal[lead] == -2)
+        speed = np.where(halted, 0.0, self.p_pace)
         assert xy.shape == (n, 2)
-        return {"x": xy[:, 0], "y": xy[:, 1], "heading": head, "speed": speed}
+        x = xy[:, 0] - np.sin(head) * self.p_lat  # formation: beside the path, to its left
+        y = xy[:, 1] + np.cos(head) * self.p_lat
+        return {"x": x, "y": y, "heading": head, "speed": speed}
 
     def checkpoint(self) -> dict[str, Any]:
         """What changes as a run goes on; routes are rebuilt from ``(graph, seed, config)``."""
@@ -262,6 +384,10 @@ class World:
             "p_stop": self.p_stop.copy(),
             "p_next": self.p_next.copy(),
             "p_wait": self.p_wait.copy(),
+            "p_dstart": self.p_dstart.copy(),
+            "p_goal": self.p_goal.copy(),
+            "p_trail_arc": self.p_trail_arc.copy(),
+            "p_trail_d0": self.p_trail_d0.copy(),
             "avatar": self.avatar.copy(),
         }
 
@@ -271,8 +397,9 @@ class World:
         self.tick, self._chain = int(state["tick"]), bytes(state["chain"])
         self.s[:], self.v[:], self.waited[:] = state["s"], state["v"], state["waited"]
         self.factor[:] = state["factor"]
-        for name in ("p_arc", "p_pos", "p_stop", "p_next", "p_wait"):
+        for name in PEOPLE_STATE:
             getattr(self, name)[:] = state[name]
+        self._goal_set = ()  # the goal tables follow ``p_goal``
         self.avatar = np.array(state["avatar"], dtype="float64").reshape(-1, 4)
 
 

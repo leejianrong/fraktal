@@ -76,6 +76,7 @@ def from_labels(
         "north of the tile's south-west corner, heading in degrees anticlockwise from east",
         "tracks": [
             {"id": tracks.ids[k], "instance": first_instance + k + 1, "kind": tracks.kind,
+             **{name: values[k] for name, values in (tracks.attrs or {}).items()},
              "detections": detections[k]}
             for k in range(n)
         ],

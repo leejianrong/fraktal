@@ -11,6 +11,7 @@ join arcs; a dead end has one arc back, so a person turns round there.
 
 from __future__ import annotations
 
+import heapq
 from dataclasses import dataclass
 from typing import Any
 
@@ -45,6 +46,31 @@ class WalkNet:
 
     def arc_points(self, arc: int) -> np.ndarray[Any, Any]:
         return self.pts[self.arc_off[arc] : self.arc_off[arc + 1]]
+
+    def nearest_node(self, x: float, y: float) -> tuple[int, float]:
+        """The node closest to ``(x, y)`` and its distance in metres (ties: the lower index)."""
+        d = np.hypot(self.node_xy[:, 0] - x, self.node_xy[:, 1] - y)
+        k = int(np.argmin(d))
+        return k, float(d[k])
+
+    def distances_to(self, goal: int) -> np.ndarray[Any, Any]:
+        """Walking distance from every node to ``goal`` (inf where there is no way).
+
+        Arcs come in opposite pairs of equal length, so this is a search outward from ``goal``.
+        """
+        dist = np.full(len(self.node_xy), np.inf)
+        dist[goal] = 0.0
+        heap = [(0.0, goal)]
+        while heap:
+            d, node = heapq.heappop(heap)
+            if d > dist[node]:
+                continue
+            for arc in self.out_arc[self.out_off[node] : self.out_off[node + 1]]:
+                nxt, through = int(self.arc_to[arc]), d + float(self.arc_len[arc])
+                if through < dist[nxt]:
+                    dist[nxt] = through
+                    heapq.heappush(heap, (through, nxt))
+        return dist
 
 
 class _Builder:
