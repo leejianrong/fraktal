@@ -106,7 +106,9 @@ def test_the_step_matches_the_all_pairs_kernel_it_was_moved_from() -> None:
     s, v, waited = s0.copy(), v0.copy(), np.zeros(n)
     patience = np.full(n, 5.0)
     for _ in range(400):
-        simstep.step_cars(s, v, waited, patience, off, rxy, rhead, rprof, rrank, lens, ds=1.0, **kw)
+        simstep.step_cars(
+            s, v, waited, patience, np.ones(n), off, rxy, rhead, rprof, rrank, lens, ds=1.0, **kw
+        )
     assert np.abs(s - ref_s[:, -1]).max() < 1e-6
     assert np.abs(v - ref_v[:, -1]).max() < 1e-6
     assert (
@@ -117,7 +119,7 @@ def test_the_step_matches_the_all_pairs_kernel_it_was_moved_from() -> None:
 def test_bad_input_to_the_step_is_refused() -> None:
     z = np.zeros(2)
     with pytest.raises(ValueError, match="one entry per car"):
-        simstep.step_cars(z, z, z, z, np.zeros(2, dtype=np.int64), np.zeros((2, 2)), z, z, z, z,
+        simstep.step_cars(z, z, z, z, z, np.zeros(2, dtype=np.int64), np.zeros((2, 2)), z, z, z, z,
                           ds=1.0, dt=0.1, accel=1.0, comfort_brake=1.0, max_brake=1.0)  # fmt: skip
 
 

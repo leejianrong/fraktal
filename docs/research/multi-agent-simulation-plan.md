@@ -262,6 +262,25 @@ all-pairs matrices) and `kernels/simrng.py` (splitmix64, hashed from run key, ca
 - Not yet: cars never spawn or leave (routes are planned to the run's duration), people and drones are
   not in the step, and checkpoints are in memory (slice 2 writes them to a run directory).
 
+## Status after FRK-196 (2026-12-23)
+
+`fraktal sim-run WORLD --center LON LAT --out RUN [--commands in.jsonl]` writes a run directory and
+`fraktal sim-replay WORLD RUN [--from-tick N]` rebuilds it from the logs and checks the hash (the
+CLI is flat, so these are `sim-run` and `sim-replay`, not `sim run` and `sim replay`; the later
+`sim serve` and `sim bake` follow the same naming). The code is `fraktal.simrun`.
+
+- `run.json` records seed, config, tile, the hashes of the road graph and the command log, and
+  `sim_sha256`; `commands.jsonl` holds the tick-stamped inputs; `states.parquet` has every car every
+  `--keep-every` ticks; `checkpoints/ckpt_<tick>.npz` every `--checkpoint-every` ticks. `events.jsonl`
+  is not written yet because nothing produces events until crossings (FRK-185) and scenarios.
+- The one command so far is `speed_factor` (1 normal, 0 holds a car near a stop): enough to test the
+  machinery; avatar control (slice 6) replaces it. A command stamped for tick *t* acts on the step
+  from *t* to *t+1*, so the state at *t* is untouched (tested).
+- Replay fails loudly, naming the problem, for an edited or cut-short log, an unknown kind or car, a tick
+  outside the run or out of order, a different road graph, a missing checkpoint, and a run that does
+  not reach the recorded hash. Bad input is refused before anything is written.
+- Replay from a checkpoint on disk reaches the same hash as replay from tick 0.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

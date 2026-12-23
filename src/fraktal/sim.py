@@ -80,6 +80,7 @@ class World:
         self.s = np.array(s0, dtype="float64")
         self.v = np.array(v0, dtype="float64")
         self.waited = np.zeros(n)
+        self.factor = np.ones(n)  # set by ``speed_factor`` commands
         jitter = simrng.uniform(self.key, np.arange(n), 0, PURPOSE_PATIENCE) * 2.0 - 1.0
         self._patience = self.config.patience_s * (1.0 + self.config.patience_jitter * jitter)
         self.tick = 0
@@ -98,10 +99,10 @@ class World:
         tc = self.config.traffic
         for _ in range(n):
             simstep.step_cars(
-                self.s, self.v, self.waited, self._patience, self._off, self._rxy, self._rhead,
-                self._rprof, self._rrank, self._lens, ds=GRID_M, dt=SIM_DT, accel=tc.max_accel,
-                comfort_brake=tc.comfort_brake, max_brake=tc.max_brake * 2.0,
-                cell_m=self.config.cell_m,
+                self.s, self.v, self.waited, self._patience, self.factor,
+                self._off, self._rxy, self._rhead, self._rprof, self._rrank, self._lens,
+                ds=GRID_M, dt=SIM_DT, accel=tc.max_accel, comfort_brake=tc.comfort_brake,
+                max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m,
             )  # fmt: skip
             self.tick += 1
             h = hashlib.sha256(self._chain)
@@ -109,7 +110,17 @@ class World:
             h.update(self.s.tobytes())
             h.update(self.v.tobytes())
             h.update(self.waited.tobytes())
+            h.update(self.factor.tobytes())
             self._chain = h.digest()
+
+    def speed_factor(self, car: str, value: float) -> None:
+        """Command: scale one car's free-road speed (1 normal, 0 hold it near a stop)."""
+        if not 0.0 <= value <= 1.5:
+            raise AgentError("speed factor must be between 0 and 1.5")
+        try:
+            self.factor[self.ids.index(car)] = value
+        except ValueError:
+            raise AgentError(f"no such car: {car}") from None
 
     def snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
         """Position, heading (radians anticlockwise from east) and speed of every car now."""
@@ -139,6 +150,7 @@ class World:
             "s": self.s.copy(),
             "v": self.v.copy(),
             "waited": self.waited.copy(),
+            "factor": self.factor.copy(),
         }
 
     def restore(self, state: dict[str, Any]) -> None:
@@ -146,6 +158,7 @@ class World:
             raise AgentError("checkpoint is from a world with a different number of cars")
         self.tick, self._chain = int(state["tick"]), bytes(state["chain"])
         self.s[:], self.v[:], self.waited[:] = state["s"], state["v"], state["waited"]
+        self.factor[:] = state["factor"]
 
 
 __all__ = ["PURPOSE_PATIENCE", "SimConfig", "World", "run_key"]

@@ -1,0 +1,242 @@
+"""A simulation run on disk: inputs, command log, states, checkpoints, and replay (ADR-0017).
+
+A run directory holds::
+
+    run.json          what was run (seed, config, tile, graph and command hashes) and its sim_sha256
+    commands.jsonl    the live inputs, one JSON object a line, stamped with the tick they act on
+    states.parquet    every car's position, heading and speed every ``keep_every`` ticks
+    checkpoints/      ``ckpt_<tick>.npz``, the state to resume from
+
+``replay`` rebuilds the world from ``run.json`` and the command log, makes no other input, and must
+reach the recorded ``sim_sha256``. A log that was edited, cut short or does not fit the world fails
+loudly rather than replaying something else.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from fraktal.agents import SIM_DT, Graph, TrafficConfig
+from fraktal.log import emit
+from fraktal.sim import SimConfig, World
+
+COMMAND_KINDS = ("speed_factor",)
+FORMAT = "fraktal-run-1"
+
+
+class RunError(ValueError):
+    """A run directory or command log that cannot be trusted."""
+
+
+@dataclass(frozen=True)
+class Command:
+    tick: int  # acts on the step from this tick to the next
+    kind: str
+    car: str
+    value: float
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"tick": self.tick, "kind": self.kind, "car": self.car, "value": self.value}
+
+
+def graph_sha256(graph: Graph) -> str:
+    """Hash of the road graph a run was made on, so a replay on other roads is refused."""
+    h = hashlib.sha256()
+    h.update(np.ascontiguousarray(graph.nodes, dtype="float64").tobytes())
+    for e in graph.edges:
+        h.update(f"{e.u}|{e.v}|{e.road_class}|{e.width_m}".encode())
+        h.update(np.ascontiguousarray(e.coords, dtype="float64").tobytes())
+    return h.hexdigest()
+
+
+def parse_commands(
+    text: str, ids: list[str], ticks: int, source: str = "commands"
+) -> list[Command]:
+    """The commands in a JSONL log, checked: valid JSON, known kind and car, in range, in order."""
+    known = set(ids)
+    out: list[Command] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        if not line.strip():
+            continue
+        where = f"{source}:{number}"
+        try:
+            raw = json.loads(line)
+            tick, kind, car, value = (
+                int(raw["tick"]),
+                str(raw["kind"]),
+                str(raw["car"]),
+                float(raw["value"]),
+            )
+        except (ValueError, KeyError, TypeError) as err:
+            raise RunError(f"{where}: not a command ({err})") from err
+        if kind not in COMMAND_KINDS:
+            raise RunError(f"{where}: unknown kind {kind!r}")
+        if car not in known:
+            raise RunError(f"{where}: no such car {car!r}")
+        if not 0.0 <= value <= 1.5:
+            raise RunError(f"{where}: speed factor {value} is outside 0 to 1.5")
+        if not 0 <= tick < ticks:
+            raise RunError(f"{where}: tick {tick} is outside the run (0 to {ticks - 1})")
+        if out and tick < out[-1].tick:
+            raise RunError(f"{where}: tick {tick} comes after tick {out[-1].tick}")
+        out.append(Command(tick, kind, car, value))
+    return out
+
+
+def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
+    for c in by_tick.get(world.tick, ()):
+        try:
+            world.speed_factor(c.car, c.value)
+        except ValueError as err:
+            raise RunError(f"tick {c.tick}: {err}") from err
+
+
+def _config_from(d: dict[str, Any]) -> SimConfig:
+    return SimConfig(**{**d, "traffic": TrafficConfig(**d["traffic"])})
+
+
+def _checkpoint_path(out: Path, tick: int) -> Path:
+    return out / "checkpoints" / f"ckpt_{tick:07d}.npz"
+
+
+def _save_checkpoint(out: Path, world: World) -> None:
+    ck = world.checkpoint()
+    path = _checkpoint_path(out, world.tick)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    np.savez(path, tick=ck["tick"], chain=np.frombuffer(ck["chain"], dtype="uint8"),
+             s=ck["s"], v=ck["v"], waited=ck["waited"], factor=ck["factor"])  # fmt: skip
+
+
+def load_checkpoint(out: Path, tick: int) -> dict[str, Any]:
+    path = _checkpoint_path(out, tick)
+    if not path.exists():
+        raise RunError(f"no checkpoint at tick {tick} in {out}")
+    with np.load(path, allow_pickle=False) as z:
+        return {"tick": int(z["tick"]), "chain": z["chain"].tobytes(), "s": z["s"], "v": z["v"],
+                "waited": z["waited"], "factor": z["factor"]}  # fmt: skip
+
+
+def run(
+    graph: Graph,
+    seed: int,
+    config: SimConfig,
+    ticks: int,
+    out: Path,
+    *,
+    commands: list[Command] | None = None,
+    checkpoint_every: int = 600,
+    keep_every: int = 10,
+    meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Run ``ticks`` steps, writing the run directory ``out``; returns the contents of run.json."""
+    if ticks < 0 or checkpoint_every < 1 or keep_every < 1:
+        raise RunError("ticks must not be negative; checkpoint_every and keep_every at least 1")
+    world = World(graph, seed, config)
+    commands = sorted(commands or [], key=lambda c: c.tick)  # stable: same-tick order is kept
+    lines = [json.dumps(c.as_dict(), sort_keys=True) for c in commands]
+    # a round trip through the parser is what rejects bad commands before anything runs
+    parse_commands("\n".join(lines), world.ids, ticks)
+    out.mkdir(parents=True, exist_ok=True)
+    log = ("\n".join(lines) + "\n") if lines else ""
+    (out / "commands.jsonl").write_text(log)
+    by_tick: dict[int, list[Command]] = defaultdict(list)
+    for c in commands:
+        by_tick[c.tick].append(c)
+    writer: pq.ParquetWriter | None = None
+    schema = pa.schema(
+        [("tick", pa.int32()), ("car", pa.string())]
+        + [(name, pa.float64()) for name in ("x", "y", "heading", "speed")]
+    )
+    ids = pa.array(world.ids, type=pa.string())
+    try:
+        writer = pq.ParquetWriter(out / "states.parquet", schema)
+        for _ in range(ticks + 1):
+            if world.tick % keep_every == 0 and world.ids:
+                p = world.snapshot()
+                writer.write_table(pa.table(
+                    [pa.array(np.full(len(ids), world.tick, dtype="int32")), ids,
+                     p["x"], p["y"], p["heading"], p["speed"]], schema=schema))  # fmt: skip
+            if world.tick == ticks:
+                break
+            if world.tick % checkpoint_every == 0 and world.tick > 0:
+                _save_checkpoint(out, world)
+                emit("sim_run", tick=world.tick, of=ticks, sim_sha256=world.sim_sha256)
+            _apply(world, by_tick)
+            world.step()
+    finally:
+        if writer is not None:
+            writer.close()
+    record = {
+        "format": FORMAT,
+        "seed": seed,
+        "ticks": ticks,
+        "dt": SIM_DT,
+        "cars": len(world.ids),
+        "config": dataclasses.asdict(config),
+        "keep_every": keep_every,
+        "checkpoint_every": checkpoint_every,
+        "graph_sha256": graph_sha256(graph),
+        "commands_sha256": hashlib.sha256(log.encode()).hexdigest(),
+        "sim_sha256": world.sim_sha256,
+        "meta": meta or {},
+    }
+    (out / "run.json").write_text(json.dumps(record, indent=2, sort_keys=True) + "\n")
+    return record
+
+
+def load_run(out: Path) -> dict[str, Any]:
+    path = out / "run.json"
+    if not path.exists():
+        raise RunError(f"{path} is missing: not a finished run")
+    try:
+        record = json.loads(path.read_text())
+    except ValueError as err:
+        raise RunError(f"{path}: not JSON ({err})") from err
+    if record.get("format") != FORMAT:
+        raise RunError(f"{path}: format {record.get('format')!r}, expected {FORMAT!r}")
+    return record  # type: ignore[no-any-return]
+
+
+def replay(graph: Graph, out: Path, from_tick: int | None = None) -> dict[str, Any]:
+    """Rerun a run from its inputs alone and check it reaches the recorded ``sim_sha256``.
+
+    With ``from_tick`` the replay starts at that checkpoint instead of tick 0.
+    """
+    record = load_run(out)
+    if graph_sha256(graph) != record["graph_sha256"]:
+        raise RunError("the road graph differs from the one the run was made on")
+    log_path = out / "commands.jsonl"
+    if not log_path.exists():
+        raise RunError(f"{log_path} is missing")
+    log = log_path.read_text()
+    if hashlib.sha256(log.encode()).hexdigest() != record["commands_sha256"]:
+        raise RunError("commands.jsonl was changed after the run")
+    ticks = int(record["ticks"])
+    world = World(graph, int(record["seed"]), _config_from(record["config"]))
+    if len(world.ids) != record["cars"]:
+        raise RunError(f"the world has {len(world.ids)} cars, the run had {record['cars']}")
+    by_tick: dict[int, list[Command]] = defaultdict(list)
+    for c in parse_commands(log, world.ids, ticks, str(log_path)):
+        by_tick[c.tick].append(c)
+    if from_tick is not None:
+        world.restore(load_checkpoint(out, from_tick))
+    while world.tick < ticks:
+        _apply(world, by_tick)
+        world.step()
+    if world.sim_sha256 != record["sim_sha256"]:
+        raise RunError(f"replay diverged: {world.sim_sha256} is not {record['sim_sha256']}")
+    return {"ok": True, "ticks": ticks, "cars": len(world.ids), "sim_sha256": world.sim_sha256}
+
+
+__all__ = ["Command", "RunError", "graph_sha256", "load_checkpoint", "load_run", "parse_commands",
+           "replay", "run"]  # fmt: skip
