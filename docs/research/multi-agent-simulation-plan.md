@@ -239,6 +239,29 @@ Later cards (not created yet): economy v1 and places; crowd behaviour in dense s
 tuk-tuks as agent kinds; delta-encoded snapshots; a native core when a profile shows the step above the
 5,000-agent bar.
 
+## Status after FRK-195 (2026-12-23)
+
+`fraktal.sim.World` steps cars one tick (0.1 s) at a time over the existing junction graph, using
+`plan_cars` (factored out of `simulate_cars`, behaviour unchanged), `kernels/simstep.py` (the IDM and
+give-way rule of `traffic.simulate_interacting`, with a uniform-grid neighbour search in place of the
+all-pairs matrices) and `kernels/simrng.py` (splitmix64, hashed from run key, car, tick and purpose).
+`World.sim_sha256` chains a hash over every step; `checkpoint()` and `restore()` resume a run.
+
+- The step matches the old all-pairs kernel to 1e-6 m over 400 steps on two crossing roads, so it is a
+  faithful move, not a new model. The golden draws are checked against a plain-Python implementation of
+  the same hash.
+- Acceptance as written said "no car overlaps". The test measures what the old kernel could not promise:
+  no car sits inside the car ahead in its lane (closest 1.5 m over 5 simulated minutes at 40 cars per
+  km). Cars that cross at a junction can still pass close; the crossings slice (FRK-185) is where that
+  is tightened.
+- Speed, one thread, numba, a 2 km tile with 32 km of road, every car interacting: 960 cars 2.1 ms a
+  step; 2,880 cars 15.5 ms; 5,760 cars 60 ms (1.7 times real time, the budget is 100 ms). So the
+  5,000-agents-on-one-core bar of ADR-0016 is met at this density and a native core is not due. Cost
+  grows faster than linear with density because the neighbour cell is 150 m; a smaller cell for
+  slow roads is the first thing to try if it is ever needed.
+- Not yet: cars never spawn or leave (routes are planned to the run's duration), people and drones are
+  not in the step, and checkpoints are in memory (slice 2 writes them to a run directory).
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
