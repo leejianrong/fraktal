@@ -356,6 +356,28 @@ session is an ordinary run.
 - **Not yet.** One session per process; no player avatar (a client can only slow or hold a car, as in
   slice 2); no delta encoding. The Godot client is FRK-184.
 
+## Status after FRK-184 (2026-12-23): the Godot live client
+
+`godot --path godot -- --scene DIR --live ws://HOST:PORT` draws a `sim-serve` session (`Live` in
+`godot/scripts/live.gd`, the live path of `Agents`). Snapshots are interpolated one tick behind the
+server; the shapes are the ones the replay uses.
+
+- **Avatar.** The player's car (Godot's own car physics) is sent as `{"kind": "avatar", x, y, heading,
+  speed}` once per simulated tick. In the sim it is a neighbour of every car (they follow it and give
+  way to it, and it has priority at an unmarked conflict) and a threat to every walker at a zebra.
+  It is hashed and checkpointed, so a run with a player replays exactly (`avatar_off` when they switch
+  mode or leave). One avatar per session; a second client is told it is taken.
+- **Coordinates.** `sim-serve` and `scene` both default to the world's centre, so a matching `--size-m`
+  puts both in the same tile frame.
+- **Tests.** `tests/integration/test_godot_live.py` (skipped without Godot; CI has none) runs a server
+  and the headless viewer and replays the run. `tests/unit/test_avatar.py` covers the sim side.
+- **Not checked by a person yet.** The windowed experience (feel of driving among live traffic, frame
+  rate with the live shapes) needs Jian's look on a display; the headless test covers protocol,
+  counts, movement and replay only.
+- **Limits.** The avatar is a point in the sim for walkers and a 4.5 m body for cars (the same IDM
+  neighbour test): no collision response in the sim, so the viewer's own car physics remains the
+  authority on contact. No reconnect.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

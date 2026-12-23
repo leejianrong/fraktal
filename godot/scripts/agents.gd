@@ -33,6 +33,8 @@ var stats := {}
 var _groups: Array = []  # {"kind", "n", "x", "y", "heading", "z", "multis": [MultiMesh]}
 var _step_s := 0.25
 var _samples := 0
+## Live mode (FRK-184): the poses come from snapshots of a running `fraktal sim-serve`, not tracks.
+var live := false
 
 
 func load_agents(dir: String, tile: Tile) -> void:
@@ -88,7 +90,18 @@ func _add_group(kind: String, d: Dictionary, parts: Array, tile: Tile) -> void:
 		group["multis"].append(mm)
 	_groups.append(group)
 	stats["agents_" + kind] = n
-	update(0.0, tile)
+	if not live:
+		update(0.0, tile)
+
+
+## The cars and people of a live session: `counts` is {"car": n, "person": n}. Nothing is placed
+## until `update_live` gets a snapshot.
+func load_live(counts: Dictionary, tile: Tile) -> void:
+	live = true
+	var shapes: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(SHAPES))
+	for kind in ["car", "person"]:
+		var d := {"ids": range(int(counts.get(kind, 0))), "t": [0.0, 0.1], "x": [], "y": [], "heading": []}
+		_add_group(kind, d, shapes[kind], tile)
 
 
 static func _rows(rows: Array) -> Array:
@@ -188,6 +201,28 @@ func update(t: float, tile: Tile) -> void:
 				mm.set_instance_transform(k, xf)
 		if _now.has(group["kind"]):
 			_now[group["kind"]] = here
+
+
+## Poses between two live snapshots (`alpha` 0 is `prev`, 1 is `cur`), from `Live`.
+func update_live(prev: Dictionary, cur: Dictionary, alpha: float, tile: Tile) -> void:
+	for group in _groups:
+		var key := "cars" if group["kind"] == "car" else "people"
+		var a: Dictionary = prev[key]
+		var b: Dictionary = cur[key]
+		var here: Array = []
+		if a["x"].size() != group["n"] or b["x"].size() != group["n"]:
+			continue
+		for k in group["n"]:
+			var x := lerpf(a["x"][k], b["x"][k], alpha)
+			var y := lerpf(a["y"][k], b["y"][k], alpha)
+			var h := lerp_angle(a["heading"][k], b["heading"][k], alpha)
+			var xf := HIDDEN
+			if on_tile(x, y, tile):
+				xf = Transform3D(Basis(Vector3.UP, h), Vector3(x, tile.height_at(x, y), -y))
+				here.append([x, y, h])
+			for mm in group["multis"]:
+				mm.set_instance_transform(k, xf)
+		_now[group["kind"]] = here
 
 
 ## Whether a car or a person now standing on the tile is within `radius` of (x, y): a car is its
