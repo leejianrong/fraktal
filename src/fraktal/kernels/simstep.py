@@ -24,6 +24,7 @@ def _step(  # noqa: PLR0913, PLR0915
     v: np.ndarray[Any, Any],
     waited: np.ndarray[Any, Any],
     patience: np.ndarray[Any, Any],
+    factor: np.ndarray[Any, Any],
     off: np.ndarray[Any, Any],
     rxy: np.ndarray[Any, Any],
     rhead: np.ndarray[Any, Any],
@@ -128,7 +129,8 @@ def _step(  # noqa: PLR0913, PLR0915
                     if gap < best or (gap == best and j < best_j):
                         best, best_j, best_lead = gap, j, lead_v
         g = max(best, 0.05)
-        wanted = max(rprof[off[i] + min(cell[i] + 1, max(int(lens[i] / ds) - 1, 0))], 0.1)
+        ahead = rprof[off[i] + min(cell[i] + 1, max(int(lens[i] / ds) - 1, 0))]
+        wanted = max(ahead * factor[i], 0.1)
         free = 1.0 - (v[i] / wanted) ** 4
         if np.isfinite(best):
             dv = v[i] - best_lead
@@ -147,6 +149,7 @@ def step_cars(
     v: np.ndarray[Any, Any],
     waited: np.ndarray[Any, Any],
     patience: np.ndarray[Any, Any],
+    factor: np.ndarray[Any, Any],
     off: np.ndarray[Any, Any],
     rxy: np.ndarray[Any, Any],
     rhead: np.ndarray[Any, Any],
@@ -170,18 +173,23 @@ def step_cars(
 ) -> None:
     """Advance every car by ``dt``, updating ``s`` (metres along the route), ``v`` and ``waited``.
 
+    ``factor`` scales each car's free-road speed (1 normal, 0 holds it near a stop); it is how a
+    command slows or holds a car.
+
     ``cell_m`` must be at least ``conflict_radius`` plus twice the top speed times ``conflict_time``
     (about 130 m for 12.6 m/s cars) and at least ``horizon``, or a far car that matters is missed.
     """
     n = len(s)
     if n == 0:
         return
-    if len(off) != n + 1 or min(len(v), len(waited), len(patience), len(lens)) != n:
-        raise ValueError("s, v, waited, patience and lens need one entry per car; off one more")
+    if len(off) != n + 1 or min(len(v), len(waited), len(patience), len(factor), len(lens)) != n:
+        raise ValueError(
+            "s, v, waited, patience, factor and lens need one entry per car; off one more"
+        )
     if min(accel, comfort_brake, max_brake, dt, time_gap, car_length, ds, cell_m) <= 0:
         raise ValueError("accel, brakes, dt, ds, cell_m, time_gap and car_length must be positive")
     _step(
-        s, v, waited, patience, off, rxy, rhead, rprof, rrank, lens, ds, dt, accel,
+        s, v, waited, patience, factor, off, rxy, rhead, rprof, rrank, lens, ds, dt, accel,
         comfort_brake, max_brake, time_gap, min_gap, car_length, horizon, conflict_radius,
         conflict_time, stop_margin, cell_m,
     )  # fmt: skip

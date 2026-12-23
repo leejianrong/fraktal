@@ -564,6 +564,84 @@ def _traffic_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
 
 
+def _sim_run(args: argparse.Namespace) -> Result:
+    from fraktal import sim, simrun
+
+    try:
+        roads, bounds, world_side = agents.tile_roads(
+            args.world, (args.center[0], args.center[1]), args.size_m
+        )
+        traffic = agents.TrafficConfig(
+            cars_per_km=args.cars_per_km, drive_side=args.drive_side or world_side
+        )
+        graph = agents.build_graph(roads, bounds, traffic)
+        config = sim.SimConfig(traffic=traffic, duration_s=args.duration_s)
+        ticks = int(round(args.duration_s / agents.SIM_DT))
+        commands = (
+            simrun.parse_commands(
+                args.commands.read_text(), sim.World(graph, args.seed, config).ids, ticks,
+                str(args.commands),
+            )
+            if args.commands
+            else []
+        )  # fmt: skip
+        meta = {
+            "world": str(args.world),
+            "center": list(args.center),
+            "size_m": args.size_m,
+        }
+        record = simrun.run(
+            graph, args.seed, config, ticks, args.out, commands=commands,
+            checkpoint_every=args.checkpoint_every, keep_every=args.keep_every, meta=meta,
+        )  # fmt: skip
+    except (OSError, ValueError) as err:  # RunError and AgentError are ValueErrors
+        raise CliError(ExitCode.FAILURE, "sim_run_failed", str(err)) from err
+    data = {
+        "cars": record["cars"],
+        "ticks": record["ticks"],
+        "sim_sha256": record["sim_sha256"],
+        "files": ["run.json", "commands.jsonl", "states.parquet", "checkpoints/"],
+    }
+    return Result(data, f"{data['cars']} cars, {data['ticks']} ticks: {data['sim_sha256']}")
+
+
+def _sim_run_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("world", type=Path, help="a world directory (from `fraktal generate`)")
+    parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"), required=True)
+    parser.add_argument("--out", type=Path, required=True, help="run directory to write")
+    parser.add_argument("--size-m", type=float, default=500.0, help="tile side in metres")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--duration-s", type=float, default=60.0)
+    parser.add_argument("--cars-per-km", type=float, default=6.0)
+    parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
+    parser.add_argument("--commands", type=Path, help="a commands.jsonl of tick-stamped inputs")
+    parser.add_argument("--checkpoint-every", type=int, default=600, help="ticks (0.1 s each)")
+    parser.add_argument("--keep-every", type=int, default=10, help="ticks between saved states")
+
+
+def _sim_replay(args: argparse.Namespace) -> Result:
+    from fraktal import simrun
+
+    try:
+        record = simrun.load_run(args.run)
+        meta = record["meta"]
+        traffic = agents.TrafficConfig(**record["config"]["traffic"])
+        roads, bounds, _side = agents.tile_roads(
+            args.world, (meta["center"][0], meta["center"][1]), meta["size_m"]
+        )
+        graph = agents.build_graph(roads, bounds, traffic)
+        result = simrun.replay(graph, args.run, args.from_tick)
+    except (OSError, ValueError, KeyError) as err:
+        raise CliError(ExitCode.FAILURE, "sim_replay_failed", str(err)) from err
+    return Result(result, f"replay matches: {result['cars']} cars, {result['ticks']} ticks")
+
+
+def _sim_replay_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("world", type=Path, help="the world directory the run was made on")
+    parser.add_argument("run", type=Path, help="a run directory (from `fraktal sim-run`)")
+    parser.add_argument("--from-tick", type=int, help="start from the checkpoint at this tick")
+
+
 def _demo(args: argparse.Namespace) -> Result:
     from fraktal import demo
 
@@ -1304,6 +1382,8 @@ ARGS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "render3d": _render3d_args,
     "render3d-batch": _render3d_batch_args,
     "traffic": _traffic_args,
+    "sim-run": _sim_run_args,
+    "sim-replay": _sim_replay_args,
     "demo": _demo_args,
     "scene": _scene_args,
     "review": _review_args,
@@ -1328,6 +1408,8 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "render3d": ("Render a world tile with Blender (3D path)", _render3d),
     "render3d-batch": ("Render many tiles of a world, resumable", _render3d_batch),
     "traffic": ("Simulate cars on a tile's roads and map their paths", _traffic),
+    "sim-run": ("Run the stepped car simulation and write a run directory", _sim_run),
+    "sim-replay": ("Replay a run from its logs and check its hash", _sim_replay),
     "demo": ("Write a one-file browser demo you can drive around in", _demo),
     "scene": ("Export a tile for the Godot viewer (no Blender)", _scene),
     "review": ("Real-versus-synthetic review sheets (eval only)", _review),
