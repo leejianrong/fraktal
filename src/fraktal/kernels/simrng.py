@@ -24,6 +24,8 @@ PURPOSE_PATIENCE = 1  # how long a car waits at a crossing before it stops givin
 PURPOSE_ROUTE = 2  # which way a person goes at a junction
 PURPOSE_STOP = 3  # whether a person stops to look or chat this tick
 PURPOSE_STOP_LEN = 4  # how long that stop lasts
+PURPOSE_GROUP = 5  # whether a person leads a group
+PURPOSE_GROUP_SIZE = 6  # how many people it has
 
 
 @njit(cache=True)
@@ -64,6 +66,8 @@ def unit(key: Any, agent: Any, tick: Any, purpose: Any) -> Any:
 
 
 __all__ = [
+    "PURPOSE_GROUP",
+    "PURPOSE_GROUP_SIZE",
     "PURPOSE_PATIENCE",
     "PURPOSE_ROUTE",
     "PURPOSE_STOP",

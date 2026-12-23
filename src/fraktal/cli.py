@@ -589,8 +589,9 @@ def _sim_setup(args: argparse.Namespace) -> tuple[Any, list[Any], Any, dict[str,
     )
     graph = agents.build_graph(roads, bounds, traffic)
     config = sim.SimConfig(
-        traffic=traffic, duration_s=args.duration_s, people_per_km=args.people_per_km
-    )
+        traffic=traffic, duration_s=args.duration_s, people_per_km=args.people_per_km,
+        group_share=args.group_share, group_size=(args.group_size[0], args.group_size[1]),
+    )  # fmt: skip
     meta = {"world": str(args.world), "center": list(args.center), "size_m": args.size_m}
     return graph, _sim_crossings(args.world, roads, bounds), config, meta
 
@@ -678,6 +679,10 @@ def _sim_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--people-per-km", type=float, default=0.0, help="walkers; they cross at zebras"
     )
+    parser.add_argument(
+        "--group-share", type=float, default=0.0, help="fraction of people who lead a group"
+    )
+    parser.add_argument("--group-size", type=int, nargs=2, default=(2, 5), metavar=("LO", "HI"))
     parser.add_argument("--drive-side", choices=agents.DRIVE_SIDES, help="default: the world's")
     parser.add_argument("--checkpoint-every", type=int, default=600, help="ticks (0.1 s each)")
     parser.add_argument("--keep-every", type=int, default=10, help="ticks between saved states")

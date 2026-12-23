@@ -401,6 +401,36 @@ render's frame times (same fps, from 0), so the labels and `tracks.json` are mad
   `scene/agents.json`, the tracks table is built from them, and a wrong fps is refused. The pod
   render is a needs-human ask on the card.
 
+## Status after FRK-199 (2026-12-23): groups, roles and scripted avatars
+
+`--group-share F --group-size LO HI` on `sim-run` and `sim-serve` (or `SimConfig.group_share`,
+`group_size`): about a fraction F of the people each lead a group of LO to HI (the leader included),
+chosen in index order from hashes of the run key, so a seed always makes the same groups.
+
+- **Formation.** A member does not walk. Each tick they are put where their leader was `gap` metres of
+  path ago, read from the leader's trail (its last 24 arcs and the distance walked at each entry).
+  Pairs stand abreast (1.0 m behind, then every 1.2 m, 0.7 m either side of the path), so a group keeps
+  its shape round corners and over a zebra, waits where the leader waits, and needs no steering. The
+  group goes at its slowest member's pace. Members are people for everything else: cars yield to
+  anyone on the stripes, whichever of the group it is.
+- **Goal.** `{"kind": "group_goal", "group": "group-0003", "x": ., "y": .}` sends the leader to the
+  footpath corner nearest the point (within 60 m); at each corner it takes the arc that is shortest to
+  it (a Dijkstra table per goal, rebuilt when the set of goals changes), crossing only at zebras, and
+  it stands on arrival. A goal on the other side of a road with no zebra between is unreachable: the
+  leader then wanders as before. The footpath network is cut by every road, so which corners can
+  reach each other is a property of the zebras.
+- **Labels.** `Tracks.attrs` carries `group` ("group-0003", or "" alone) and `role` (`leader`,
+  `member`, `walker`) per person: they are in the baked `people.json` and on each entry of
+  `tracks.json`. Cars have none yet.
+- **Scripted avatar, same code path.** `simrun.avatar_path(points, speed, start_tick, last_tick)`
+  returns the `avatar` and `avatar_off` commands that drive a polyline, one a tick: the commands a
+  client sends. There is no second route into `World.set_avatar`.
+- **State.** The trail, distance and goal arrays are hashed, checkpointed and restored with the rest
+  (`sim.PEOPLE_STATE`); run directories made before this slice do not replay (they lack the arrays).
+- **Not yet.** Groups cannot form or dissolve during a run (`join` and `leave` come with the model
+  backend), drivers have no groups, and members ignore random stops of their own (they stop with the
+  leader).
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

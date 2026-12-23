@@ -31,15 +31,13 @@ import pyarrow.parquet as pq
 from fraktal.agents import SIM_DT, Graph, Tracks, TrafficConfig
 from fraktal.log import emit
 from fraktal.markings import Zebra
-from fraktal.sim import SimConfig, World
+from fraktal.sim import PEOPLE_STATE, SimConfig, World
 
-COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off")
+COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off", "group_goal")
 FIELDS = ("x", "y", "heading", "speed")
 AVATAR = "player"  # the one avatar a session has: a car driven from outside
 FORMAT = "fraktal-run-1"
-CHECKPOINT_ARRAYS = (
-    "s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop", "p_next", "p_wait", "avatar"
-)  # fmt: skip
+CHECKPOINT_ARRAYS = ("s", "v", "waited", "factor", *PEOPLE_STATE, "avatar")
 
 
 class RunError(ValueError):
@@ -49,11 +47,12 @@ class RunError(ValueError):
 @dataclass(frozen=True)
 class Command:
     """A live input. ``speed_factor`` slows or holds one car (``value``); ``avatar`` puts the
-    player's car at ``pose`` (x, y, heading, speed); ``avatar_off`` takes it away."""
+    player's car at ``pose`` (x, y, heading, speed); ``avatar_off`` takes it away; ``group_goal``
+    sends a group (named in ``car``) to ``pose[:2]``."""
 
     tick: int  # acts on the step from this tick to the next
     kind: str
-    car: str  # the car it is for, or ``AVATAR``
+    car: str  # what it is for: a car, ``AVATAR`` or a group
     value: float = 0.0
     pose: tuple[float, float, float, float] | None = None
 
@@ -63,6 +62,9 @@ class Command:
             return {**base, "value": self.value}
         if self.kind == "avatar" and self.pose is not None:
             return {**base, **dict(zip(("x", "y", "heading", "speed"), self.pose, strict=True))}
+        if self.kind == "group_goal" and self.pose is not None:
+            return {"tick": self.tick, "kind": self.kind, "group": self.car,
+                    "x": self.pose[0], "y": self.pose[1]}  # fmt: skip
         return base
 
 
@@ -81,12 +83,23 @@ def crossings_sha256(crossings: Sequence[Zebra]) -> str:
     return hashlib.sha256(repr([dataclasses.astuple(z) for z in crossings]).encode()).hexdigest()
 
 
-def parse_command(raw: Any, ids: set[str], where: str) -> Command:
+def parse_command(
+    raw: Any, ids: set[str], where: str, groups: frozenset[str] | set[str] = frozenset()
+) -> Command:
     """One command from its JSON object, checked for kind, target and values."""
     try:
-        tick, kind, car = int(raw["tick"]), str(raw["kind"]), str(raw["car"])
+        tick, kind = int(raw["tick"]), str(raw["kind"])
         if kind not in COMMAND_KINDS:
             raise RunError(f"{where}: unknown kind {kind!r}")
+        if kind == "group_goal":
+            group = str(raw["group"])
+            if group not in groups:
+                raise RunError(f"{where}: no such group {group!r}")
+            goal = (float(raw["x"]), float(raw["y"]))
+            if not all(math.isfinite(v) for v in goal):
+                raise RunError(f"{where}: a goal must be finite")
+            return Command(tick, kind, group, pose=(goal[0], goal[1], 0.0, 0.0))
+        car = str(raw["car"])
         if kind == "speed_factor":
             if car not in ids:
                 raise RunError(f"{where}: no such car {car!r}")
@@ -109,7 +122,7 @@ def parse_command(raw: Any, ids: set[str], where: str) -> Command:
 
 
 def parse_commands(
-    text: str, ids: list[str], ticks: int, source: str = "commands"
+    text: str, ids: list[str], ticks: int, source: str = "commands", groups: Sequence[str] = ()
 ) -> list[Command]:
     """The commands in a JSONL log, checked: valid JSON, known kind and car, in range, in order."""
     known = set(ids)
@@ -122,12 +135,44 @@ def parse_commands(
             raw = json.loads(line)
         except ValueError as err:
             raise RunError(f"{where}: not a command ({err})") from err
-        command = parse_command(raw, known, where)
+        command = parse_command(raw, known, where, set(groups))
         if not 0 <= command.tick < ticks:
             raise RunError(f"{where}: tick {command.tick} is outside the run (0 to {ticks - 1})")
         if out and command.tick < out[-1].tick:
             raise RunError(f"{where}: tick {command.tick} comes after tick {out[-1].tick}")
         out.append(command)
+    return out
+
+
+def avatar_path(
+    points: Sequence[tuple[float, float]], speed_mps: float, start_tick: int, last_tick: int
+) -> list[Command]:
+    """A scripted avatar: ``avatar`` commands that drive a polyline at a steady speed, one a tick.
+
+    These are the commands a human avatar's client sends, so scripted and human avatars share the
+    code path from ``Command`` to ``World.set_avatar``; at the end of the path the avatar is taken
+    away. ``last_tick`` is the last tick it may act on.
+    """
+    if len(points) < 2 or not 0.0 < speed_mps < 100.0:
+        raise RunError("a scripted avatar needs two points and a speed from 0 to 100 m/s")
+    pts = np.asarray(points, dtype="float64")
+    legs = np.hypot(*np.diff(pts, axis=0).T)
+    if not (legs > 0.0).all():
+        raise RunError("a scripted avatar's points must all differ from the one before")
+    at = np.concatenate([[0.0], np.cumsum(legs)])
+    out: list[Command] = []
+    for tick in range(start_tick, last_tick + 1):
+        d = (tick - start_tick) * SIM_DT * speed_mps
+        if d >= at[-1]:
+            out.append(Command(tick, "avatar_off", AVATAR))
+            break
+        k = int(np.searchsorted(at, d, side="right")) - 1
+        w = (d - at[k]) / legs[k]
+        p = pts[k] + (pts[k + 1] - pts[k]) * w
+        heading = float(np.arctan2(*(pts[k + 1] - pts[k])[::-1]))
+        out.append(
+            Command(tick, "avatar", AVATAR, pose=(float(p[0]), float(p[1]), heading, speed_mps))
+        )
     return out
 
 
@@ -138,6 +183,8 @@ def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
                 world.speed_factor(c.car, c.value)
             elif c.kind == "avatar" and c.pose is not None:
                 world.set_avatar(*c.pose)
+            elif c.kind == "group_goal" and c.pose is not None:
+                world.group_goal(c.car, c.pose[0], c.pose[1])
             else:
                 world.clear_avatar()
         except ValueError as err:
@@ -145,7 +192,8 @@ def _apply(world: World, by_tick: dict[int, list[Command]]) -> None:
 
 
 def _config_from(d: dict[str, Any]) -> SimConfig:
-    walk = {"stop_s": tuple(d["stop_s"])}  # JSON gives a list back
+    # JSON gives a list back
+    walk = {"stop_s": tuple(d["stop_s"]), "group_size": tuple(d.get("group_size", (2, 5)))}
     return SimConfig(**{**d, **walk, "traffic": TrafficConfig(**d["traffic"])})
 
 
@@ -220,7 +268,7 @@ class RunWriter:
         if command.tick < self._last_command_tick:
             raise RunError(f"tick {command.tick} comes after tick {self._last_command_tick}")
         line = json.dumps(command.as_dict(), sort_keys=True)
-        parse_commands(line, self.world.ids, command.tick + 1)  # kind, car and value
+        parse_commands(line, self.world.ids, command.tick + 1, groups=self.world.group_ids)
         self._log.write(line + "\n")
         self._log.flush()
         self._last_command_tick = command.tick
@@ -299,8 +347,9 @@ def run(
         raise RunError("ticks must not be negative")
     commands = sorted(commands or [], key=lambda c: c.tick)  # stable: same-tick order is kept
     # a round trip through the parser rejects bad commands before anything is written
-    ids = World(graph, seed, config, crossings).ids
-    parse_commands("\n".join(json.dumps(c.as_dict()) for c in commands), ids, ticks)
+    probe = World(graph, seed, config, crossings)
+    lines = "\n".join(json.dumps(c.as_dict()) for c in commands)
+    parse_commands(lines, probe.ids, ticks, groups=probe.group_ids)
     writer = RunWriter(
         graph, seed, config, out, crossings,
         checkpoint_every=checkpoint_every, keep_every=keep_every, meta=meta,
@@ -346,7 +395,7 @@ def _rebuild(
     if len(world.ids) != record["cars"]:
         raise RunError(f"the world has {len(world.ids)} cars, the run had {record['cars']}")
     by_tick: dict[int, list[Command]] = defaultdict(list)
-    for c in parse_commands(log, world.ids, int(record["ticks"]), str(log_path)):
+    for c in parse_commands(log, world.ids, int(record["ticks"]), str(log_path), world.group_ids):
         by_tick[c.tick].append(c)
     return record, world, by_tick
 
@@ -449,12 +498,13 @@ def bake(
     made = []
     for kind, _, ids in kinds:
         g = grids[kind]
+        attrs = world.people_attributes() if kind == "people" and world.group_ids else None
         made.append(Tracks(list(ids), times, g["x"], g["y"], g["heading"], g["speed"],
-                           kind="car" if kind == "cars" else "person"))  # fmt: skip
+                           kind="car" if kind == "cars" else "person", attrs=attrs))  # fmt: skip
     return made[0], made[1]
 
 
 __all__ = [
-    "Command", "RunError", "bake", "graph_sha256", "load_checkpoint", "load_run", "parse_commands",
-    "replay", "run",
+    "Command", "RunError", "avatar_path", "bake", "graph_sha256", "load_checkpoint", "load_run",
+    "parse_commands", "replay", "run",
 ]  # fmt: skip
