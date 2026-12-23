@@ -92,7 +92,7 @@ def test_a_corrupt_or_edited_log_fails_loudly(made: tuple[Path, dict], tmp_path:
     out, record = made
     copy = tmp_path / "copy"
     copy.mkdir()
-    for name in ("run.json", "commands.jsonl"):
+    for name in ("run.json", "commands.jsonl", "decisions.jsonl"):
         (copy / name).write_text((out / name).read_text())
     good = (copy / "commands.jsonl").read_text()
     _log_with(copy, good.replace('"value": 0.3', '"value": 0.4'))

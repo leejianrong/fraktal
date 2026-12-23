@@ -38,11 +38,13 @@ from fraktal.markings import Zebra
 
 PEOPLE_STATE = (  # what a step changes about people: hashed, checkpointed, restored
     "p_arc", "p_pos", "p_stop", "p_next", "p_wait",
-    "p_dstart", "p_goal", "p_trail_arc", "p_trail_d0",
+    "p_dstart", "p_goal", "p_trail_arc", "p_trail_d0", "p_pref",
 )  # fmt: skip
 TRAIL_ARCS = 24  # arcs a group leader remembers: far more than a formation is long
 GAP_M, ROW_M, LATERAL_M = 1.0, 1.2, 0.7  # a group's formation: first row, row spacing, half width
 MAX_GOAL_M = 60.0  # a group goal must be this close to a footpath corner
+MAX_WAIT_S = 120.0  # the longest a walker is told to stand
+PREF_RANGE = (0.5, 1.5)  # a walker's speed preference, times their pace
 MAX_CLOSE_M = 30.0  # a road closure is placed on the nearest road within this
 
 
@@ -121,6 +123,8 @@ class World:
         self._graph = graph
         self._init_people(graph, n)
         self._init_groups()
+        self.p_pace0 = self.p_pace.copy()  # the pace a person has at ``p_pref`` 1
+        self.p_pref = np.ones(len(self.people_ids))  # a person's own speed preference (a command)
         self.tick = 0
         self._chain = hashlib.sha256(f"fraktal-sim-1|{self.key}|{n}".encode()).digest()
 
@@ -301,6 +305,46 @@ class World:
         node = self.check_goal_point(group, x, y)
         self.p_goal[self._leader(group)] = node
 
+    def check_person_goal(self, person: str, x: float, y: float) -> int:
+        """The goal node for ``person`` at ``(x, y)``: like ``check_goal_point`` for one walker."""
+        i = self.person_index(person)
+        if not np.isfinite([x, y]).all():
+            raise AgentError("a goal must be finite")
+        assert self.net is not None
+        node, away = self.net.nearest_node(x, y)
+        if away > MAX_GOAL_M:
+            raise AgentError(f"no footpath corner within {MAX_GOAL_M:g} m of ({x:g}, {y:g})")
+        if not np.isfinite(self.net.distances_to(node)[self.net.arc_to[self.p_arc[i]]]):
+            raise AgentError(f"{person} cannot walk to ({x:g}, {y:g}): no crossing is between them")
+        return node
+
+    def person_goal(self, person: str, x: float, y: float) -> None:
+        """Command: one walker heads for the corner nearest ``(x, y)`` (see ``group_goal``)."""
+        node = self.check_person_goal(person, x, y)
+        self.p_goal[self.person_index(person)] = node
+
+    def wait_person(self, person: str, seconds: float) -> None:
+        """Command: a walker stands still for ``seconds`` (not on a crossing)."""
+        i = self.person_index(person)
+        if not 0.0 < seconds <= MAX_WAIT_S:
+            raise AgentError(f"wait must be above 0 and at most {MAX_WAIT_S:g} s")
+        assert self.net is not None
+        if self.net.arc_kind[self.p_arc[i]] == walknet.CROSS:
+            raise AgentError(f"{person} is on a crossing and cannot stop there")
+        self.p_stop[i] = seconds
+
+    def set_pace_pref(self, person: str, pref: float) -> None:
+        """Command: a walker goes at ``pref`` times their own pace (a group goes as its leader)."""
+        i = self.person_index(person)
+        if not PREF_RANGE[0] <= pref <= PREF_RANGE[1]:
+            raise AgentError(f"pace preference must be {PREF_RANGE[0]:g} to {PREF_RANGE[1]:g}")
+        self.p_pref[i] = pref
+        self._set_paces()
+
+    def _set_paces(self) -> None:
+        """Paces follow preferences (a group goes at its leader's, scaled)."""
+        self.p_pace[:] = self.p_pace0 * self.p_pref
+
     def people_attributes(self) -> dict[str, list[str]]:
         """Each person's group ("" if alone) and role (leader, member or walker): track labels."""
         group = [self.group_ids[g] if g >= 0 else "" for g in self.p_group]
@@ -380,6 +424,16 @@ class World:
             return self.group_leader[self.group_ids.index(group)]
         except ValueError:
             raise AgentError(f"no such group: {group}") from None
+
+    def person_index(self, person: str) -> int:
+        """The index of a person who walks on their own (alone or a group's leader)."""
+        try:
+            i = self.people_ids.index(person)
+        except ValueError:
+            raise AgentError(f"no such person: {person}") from None
+        if self.p_lead[i] >= 0 and self.p_lead[i] != i:
+            raise AgentError(f"{person} follows {self.people_ids[self.p_lead[i]]}: ask the leader")
+        return i
 
     def corner_near(self, group: str, x: float, y: float) -> tuple[float, float]:
         """The footpath corner closest to ``(x, y)`` that ``group`` can walk to, however far."""
@@ -477,15 +531,7 @@ class World:
             "v": self.v.copy(),
             "waited": self.waited.copy(),
             "factor": self.factor.copy(),
-            "p_arc": self.p_arc.copy(),
-            "p_pos": self.p_pos.copy(),
-            "p_stop": self.p_stop.copy(),
-            "p_next": self.p_next.copy(),
-            "p_wait": self.p_wait.copy(),
-            "p_dstart": self.p_dstart.copy(),
-            "p_goal": self.p_goal.copy(),
-            "p_trail_arc": self.p_trail_arc.copy(),
-            "p_trail_d0": self.p_trail_d0.copy(),
+            **{name: getattr(self, name).copy() for name in PEOPLE_STATE},
             "avatar": self.avatar.copy(),
             "barriers": self.barriers.copy(),
         }
@@ -499,6 +545,7 @@ class World:
         for name in PEOPLE_STATE:
             getattr(self, name)[:] = state[name]
         self._goal_set = ()  # the goal tables follow ``p_goal``
+        self._set_paces()
         self.avatar = np.array(state["avatar"], dtype="float64").reshape(-1, 4)
         self.barriers = np.array(state["barriers"], dtype="float64").reshape(-1, 6)
 

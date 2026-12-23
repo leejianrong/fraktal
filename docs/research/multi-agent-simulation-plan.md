@@ -459,6 +459,43 @@ ordinary run directory and writes `metrics.json` beside `run.json`. Two examples
   despawn, LLM avatars and the `llm_budget` key (slice 8 onward). Unknown keys are errors, so a file
   written for a later slice fails loudly rather than being half-run.
 
+## Status after FRK-201 (2026-12-23): model agents, with a scripted model
+
+`fraktal.mind` is the perception and action layer; the scenario file turns it on with a `mind:` key
+(`scenarios/heroes_at_the_kerb.yaml`). No paid call is made anywhere: the only model is
+`ScriptedModel`, a deterministic stand-in whose policy is any function of the observation.
+
+- **Who.** Walkers who walk on their own (alone, or a group's leader): `mind.heroes: N` takes the first
+  N, `mind.agents: [person-0003]` names them. A group member is refused ("ask the leader").
+- **Observation.** `mind.observe` gives plain numbers and names (ego state, what it stands on, the
+  kerb wait, its goal, its group and role, up to 8 people and cars within 30 m with relative bearing,
+  closed roads within 50 m, and the notes it wrote itself); `mind.render` turns it into one fixed
+  text, with the instructions last, so the prefix caches.
+- **Actions** are a closed set, validated: `continue`, `wait(seconds)`, `go_to(x, y)` (the footpath
+  corner nearest, within 60 m, that the walker can reach), `speed_pref(slow|normal|fast)`, `say`,
+  `note`. `follow`, `cross_at`, `turn_at_next`, `join` and `leave` are refused as "not available
+  yet". An invalid, unreachable or unavailable answer becomes `continue` and the reason is logged
+  with the raw answer; tier 0 steering is untouched either way.
+- **Clock and budget are sim time.** Each hero asks on a timer (spread over the period) and at once
+  when kept waiting at a kerb (`blocked_s`). The budget is a token bucket over ticks (`calls_per_s`)
+  with a ceiling (`total_calls`); blocked requests are served before timers, and what the budget
+  cannot serve is dropped (that walker stays on its rules). A test replaces the wall clock with a
+  function that raises, and checks the ceiling and the per-window rate. Nothing depends on how fast
+  a model answers.
+- **Decisions are the record.** Each call is one line of `decisions.jsonl` (tick, `apply_tick = tick +
+  latency`, agent, reason, observation hash, raw answer, the action applied, fallback reason).
+  `RunWriter.schedule_decision` logs and queues it; `replay` and `bake` read the file and apply the
+  same actions at the same ticks, so a run with model agents replays to its `sim_sha256` with no model
+  at all, and a resumed checkpoint reaches it too. `run.json` has `decisions_sha256`; an edited file
+  is refused. Within a tick the commands act first, then the decisions in log order.
+- **State.** `p_pref` (a walker's speed preference) is new hashed, checkpointed state; `p_pace` is
+  derived from it. Metrics `model_calls` and `model_fallbacks` are in `metrics.json`.
+- **Not yet.** A real backend: a model call here is a synchronous function, so a slow answerer would
+  stall the tick it is asked at, which is what the offline runner wants (ADR-0017: it waits for an
+  unanswered call) and not what a live session wants; the semula backend (FRK-202) adds the
+  record, replay and live modes. Cars and drones have no model agents. The default scripted policy
+  is deliberately simple.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

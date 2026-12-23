@@ -1,0 +1,16 @@
+# Three walkers whose next action a (scripted) model chooses: it is asked every 10 s and whenever one
+# has waited five seconds at a kerb, from a budget of 2 calls a sim-second and 60 calls in all. Every
+# answer is in decisions.jsonl, so the run replays without a model.
+#   fraktal sim-scenario WORLD scenarios/heroes_at_the_kerb.yaml --out /tmp/heroes
+scenario: heroes_at_the_kerb_v1
+description: Three walkers decided by a scripted model, on a budget.
+duration_s: 180
+seed: 7
+world: {size_m: 500}
+traffic: {cars_per_km: 30}
+people: {per_km: 40}
+mind:
+  heroes: 3
+  period_s: 10
+  budget: {calls_per_s: 2, total_calls: 60}
+metrics: [mean_speed, crossings_completed, model_calls, model_fallbacks]
