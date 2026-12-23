@@ -1,6 +1,7 @@
 # Plan: live and offline simulation of mass multi-agent worlds (FRK-191)
 
-Written 2026-12-23, planning only, no code. Awaiting Jian's review. Decisions are in
+Written 2026-12-23, planning only, no code. Jian answered the four review questions the same day (see
+"Decisions" at the end); the ADRs stay Proposed until he accepts them. Decisions are in
 [ADR-0016](../adr/0016-one-python-simulation-core-stepped-and-streamed-to-viewers.md) (engine and
 architecture) and [ADR-0017](../adr/0017-simulation-determinism-counter-based-randomness-and-a-decision-log.md)
 (determinism and LLM replay). Cards FRK-184 and FRK-185 are folded in as slices 4 and 3.
@@ -61,10 +62,11 @@ driver: it steps at real time, sends a binary snapshot at 10 Hz (agent id, x, y,
 around 20 bytes an agent, 100 KB/s for 5,000 agents, delta-encoded later if needed), and accepts commands.
 The viewer interpolates between snapshots, as it already does between track samples.
 
-**Browser.** Godot 4 exports to the web and has `WebSocketPeer`, so the same client script should work in a
+**Browser (in this milestone, Jian 2026-12-23).** Godot 4 exports to the web and has `WebSocketPeer`, so the same client script should work in a
 page against a hosted sim. Two unknowns to spike, not assume: Godot web export with the existing tile mesh
 size and shaders, and per-session CPU on a hosted box. A fallback that needs no server is the existing
-replay of a baked run. Hosting spend is a needs-human ask.
+replay of a baked run. Hosting spend is a needs-human ask. A hosted session runs scripted NPCs and recorded model answers only,
+never a live model (section 3).
 
 **Scale target:** 5,000 agents at real time on one core, 20,000 offline at 5x. The existing IDM kernel is
 already array-shaped; neighbour search moves to a uniform grid (numba), which is the main new kernel.
@@ -92,23 +94,54 @@ fixed template (stable for prompt caching).
 physics in v1), `join(group)`, `leave(group)`. Invalid or late output falls back to the current plan; the
 event is logged. Tier 0 always keeps the agent from crashing whatever the model says.
 
-**Cost bounds** (the numbers are the design; model prices are checked when money is spent):
+**Model backend: no paid API.** Jian's direction is Haiku subagents, semula and scripted NPCs, in that
+order of preference over paid calls. [semula](https://github.com/leejianrong/semula) is an OpenAI-compatible endpoint
+whose answers are written by a coding agent (Haiku subagents) over MCP or CLI, and which records every
+answer and replays it later with no agent. So the sim's model client is a plain OpenAI-style client pointed
+at semula, with three modes:
+
+| Mode | Who answers | Used for |
+|---|---|---|
+| Scripted | A deterministic stub in the sim | Tests, CI, the hosted demo's fallback |
+| Record | Haiku subagents via semula, held calls answered in a loop | Authoring a scenario's behaviour once, offline, on this machine |
+| Replay | semula's recordings, no agent | Reruns, the hosted browser demo, dataset regeneration |
+
+Consequences that shape the design:
+
+- **Throughput is tiny.** The workspace rule allows at most 2 subagents at once, and each answer takes
+  seconds. Plan for well under one call a second while recording. A scenario therefore spends a *call
+  budget in total calls*, not calls per second, and recording runs are paced by the answerers: the offline
+  runner waits for an unanswered call (ADR-0017), it does not skip it.
+- **Few heroes, batched crowds.** At most about 10 hero agents on timers; crowds are event-triggered and
+  batched 20 to 30 observations a call. Replay is free, so a recorded scenario can be rerun at any scale and
+  seed that reuses the same observations (the decision cache below).
+- **Replay has two layers.** Our `decisions.jsonl` is the exact record (ADR-0017). semula's store is the
+  cache that feeds it: its tolerant matching may serve a near-identical prompt, which is fine for reuse but
+  is never what a replay relies on. The hosted demo is replay-only: an unrecorded prompt falls back to
+  tier 1 and is logged. semula returns 424 for it.
+- **No subscription behind a public product.** Record mode is a development tool on this machine. A hosted
+  service answering strangers' sessions from Jian's subscription is not planned; check the subscription's
+  terms before ever proposing it.
+
+**Cost bounds** (still the design; if a paid API is ever wanted, prices are checked first and it is a
+needs-human ask):
 
 - *Sim-time clock, not wall-clock.* A model agent decides when its timer (default every 5 to 10 sim-seconds
   for hero agents, 30 for crowd) fires, or on an event (blocked 5 s, crossing arrived, new agent in range, a
   scenario trigger, a message addressed to it). Between decisions it executes its plan.
 - *Budget per run:* a cap on calls per sim-second and a total call and token ceiling in the scenario. A
   priority queue serves, in order: human-flagged avatars, event-triggered hero agents, timers, crowd. When
-  the budget runs out the rest stay in tier 1. 100 hero agents at one decision per 10 s is 10 calls/s; a
-  10-minute run is 6,000 calls, a number worth knowing before anyone pays for it.
-- *Crowds are cheap.* Crowd agents use the small model (Haiku 5.5) and are batched: one call carries 20 to 30
-  observations and returns a JSON array of actions. Hero agents use a stronger model (Sonnet 5.5).
+  the budget runs out the rest stay in tier 1. 10 hero agents at one decision per 10 s over a 10-minute
+  run is 600 calls, which two Haiku subagents can answer in recording; 100 heroes (6,000 calls) is not a
+  recording-mode number.
+- *Crowds are cheap.* Crowd agents are batched: one call carries 20 to 30 observations and returns a JSON
+  array of actions. Everything is answered by Haiku subagents; a stronger model is only for a hero agent
+  that Jian marks and pays for.
 - *Caching.* The system prompt and scenario text are a cached prefix. A decision cache keys on the quantised
   observation hash (offline runs only), so a thousand people at the same kerb with the same view cost one call.
 - *Async.* A call in flight never blocks the step; the answer applies at `t + K` (ADR-0017).
 
-First slices use a scripted mock model, so tests and demos cost nothing. Real calls begin only after Jian
-approves spend.
+First slices use a scripted stub, so tests and demos cost nothing; semula record mode follows.
 
 ## 4. Determinism
 
@@ -198,11 +231,13 @@ All additive until slice 5, so existing worlds and scene hashes do not move. Car
 | 6 | Avatars and groups: avatar API, leader-follow formation, role and group attributes in tracks | new | 3 | A group of 5 reaches a goal together within a formation tolerance; group ID is in the baked tracks; a scripted avatar and a human avatar share one code path |
 | 7 | Scenario spec and runner: YAML to frozen config, events, metrics, two example scenarios | new | 5 | A scenario file runs to a metrics file; a bad file is rejected with the offending key; the road-closure example shows longer queues than the same run without the closure |
 | 8 | Perception and action API with a mock model: observations, closed action set, validation, fallback, `decisions.jsonl`, budget queue | new | 5 | With a scripted model: invalid actions fall back and are logged; the budget cap is never exceeded (sim-time fake clock); replay without the model matches `sim_sha256` |
+| 9 | semula model backend: OpenAI-style client, record and replay modes, batching of crowd observations, decision cache | new | 3 | Against a local semula in replay mode, a recorded scenario reruns with no agent and matches `sim_sha256`; an unrecorded prompt falls back and is logged; a batch of 25 observations is one call (record mode answered by hand or a Haiku subagent) |
+| 10 | Browser spike: Godot web export of the viewer, `WebSocketPeer` client, against a local sim | new | 3 | A browser (Chromium and Firefox) loads a small tile, shows moving agents from a local `fraktal sim serve`, and a command round-trips; frame rate and load size recorded |
+| 11 | Hosted browser demo: a session service (spawn a sim per visitor, concurrency cap, idle timeout), static client, deploy | new | 5 | Ten concurrent sessions hold 10 Hz on the chosen box; the 11th is refused politely; an idle session is reaped; replay-only models. **Needs-human:** hosting spend and the deploy |
 
-Later cards (not created yet): real-model broker with batching and caching (needs-human: spend); economy v1
-and places; browser spike (Godot web export, hosted session; needs-human: hosting); crowd behaviour in
-dense squares; motorbikes and tuk-tuks as agent kinds; delta-encoded snapshots; a native core if profiling
-asks.
+Later cards (not created yet): economy v1 and places; crowd behaviour in dense squares; motorbikes and
+tuk-tuks as agent kinds; delta-encoded snapshots; a native core when a profile shows the step above the
+5,000-agent bar.
 
 ## Risks
 
@@ -218,9 +253,14 @@ asks.
   measure to steer. Agent data may be most useful for tracking and detection from the drone and street views,
   which needs its own benchmark before a claim.
 
-## Questions for Jian
+## Decisions (Jian, 2026-12-23)
 
-1. Is dataset-first, sandbox-second the right order, or should the live demo come before scenarios?
-2. Approve the 5,000-agents-on-one-core bar as the trigger for a native core?
-3. When may the first real LLM calls be paid for, and is there a monthly ceiling to design the budget around?
-4. Do you want the hosted browser demo in this milestone or parked until the engine has a scenario or two?
+1. The order is accepted: dataset generator first, live sandbox second, browser third.
+2. 5,000 agents at real time on one core is the trigger for a native core.
+3. Model use is Haiku subagents, semula and scripted NPCs, as far as possible; no paid API planned. This
+   became the model backend in section 3 and slice 9.
+4. The hosted browser demo is in this milestone: slices 10 and 11. The demo shares the engine and replays
+   recorded answers, so it can ship before any model is live.
+
+Still open: which box hosts the demo and its monthly cost (a needs-human ask on slice 11), and whether
+semula's tolerant matching should have a strict mode for exact replay (a request for its board, not here).
