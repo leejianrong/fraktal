@@ -19,6 +19,48 @@ from numba import njit
 
 
 @njit(cache=True)
+def _positions(
+    s: np.ndarray[Any, Any],
+    off: np.ndarray[Any, Any],
+    rxy: np.ndarray[Any, Any],
+    rhead: np.ndarray[Any, Any],
+    lens: np.ndarray[Any, Any],
+    ds: float,
+) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+    """Where each car is: x, y, heading (unwrapped) and the route cell it is in."""
+    n = len(s)
+    px, py, head = np.empty(n), np.empty(n), np.empty(n)
+    cell = np.empty(n, dtype=np.int64)
+    for i in range(n):
+        last = max(int(lens[i] / ds) - 1, 0)
+        c = min(int(s[i] / ds), max(last - 1, 0))
+        w = min(max(s[i] / ds - c, 0.0), 1.0)
+        a = off[i] + c
+        b = off[i] + min(c + 1, last)
+        px[i] = rxy[a, 0] * (1 - w) + rxy[b, 0] * w
+        py[i] = rxy[a, 1] * (1 - w) + rxy[b, 1] * w
+        head[i] = rhead[a] * (1 - w) + rhead[b] * w
+        cell[i] = c
+    return px, py, head, cell
+
+
+def car_positions(
+    s: np.ndarray[Any, Any],
+    off: np.ndarray[Any, Any],
+    rxy: np.ndarray[Any, Any],
+    rhead: np.ndarray[Any, Any],
+    lens: np.ndarray[Any, Any],
+    ds: float,
+) -> tuple[np.ndarray[Any, Any], np.ndarray[Any, Any], np.ndarray[Any, Any]]:
+    """x, y and heading (radians anticlockwise from east, unwrapped) of every car."""
+    if len(s) == 0:
+        z = np.zeros(0)
+        return z, z.copy(), z.copy()
+    px, py, head, _ = _positions(s, off, rxy, rhead, lens, ds)
+    return px, py, head
+
+
+@njit(cache=True)
 def _step(  # noqa: PLR0913, PLR0915
     s: np.ndarray[Any, Any],
     v: np.ndarray[Any, Any],
@@ -44,29 +86,20 @@ def _step(  # noqa: PLR0913, PLR0915
     conflict_time: float,
     stop_margin: float,
     cell_m: float,
+    bx: np.ndarray[Any, Any],
+    by: np.ndarray[Any, Any],
+    btx: np.ndarray[Any, Any],
+    bty: np.ndarray[Any, Any],
+    bhalf: np.ndarray[Any, Any],
+    bdepth: np.ndarray[Any, Any],
 ) -> None:
     n = len(s)
-    px = np.empty(n)
-    py = np.empty(n)
-    head = np.empty(n)
-    fx = np.empty(n)
-    fy = np.empty(n)
-    cell = np.empty(n, dtype=np.int64)
+    px, py, head, cell = _positions(s, off, rxy, rhead, lens, ds)
+    fx = np.cos(head)
+    fy = np.sin(head)
     rank = np.empty(n)
     for i in range(n):
-        last = max(int(lens[i] / ds) - 1, 0)
-        c = min(int(s[i] / ds), max(last - 1, 0))
-        w = min(max(s[i] / ds - c, 0.0), 1.0)
-        nx = min(c + 1, last)
-        a = off[i] + c
-        b = off[i] + nx
-        px[i] = rxy[a, 0] * (1 - w) + rxy[b, 0] * w
-        py[i] = rxy[a, 1] * (1 - w) + rxy[b, 1] * w
-        head[i] = rhead[a] * (1 - w) + rhead[b] * w
-        fx[i] = np.cos(head[i])
-        fy[i] = np.sin(head[i])
-        cell[i] = c
-        rank[i] = rrank[a]
+        rank[i] = rrank[off[i] + cell[i]]
     # uniform grid, counting sort: cars stay in index order inside a cell
     x0, y0 = px.min(), py.min()
     size = max(cell_m, max(px.max() - x0, py.max() - y0) / 1024.0)
@@ -128,6 +161,16 @@ def _step(  # noqa: PLR0913, PLR0915
                                     lead_v = 0.0
                     if gap < best or (gap == best and j < best_j):
                         best, best_j, best_lead = gap, j, lead_v
+        for m in range(len(bx)):  # a person is on this crossing: stop at its line
+            dx = bx[m] - px[i]
+            dy = by[m] - py[i]
+            along = dx * fx[i] + dy * fy[i]
+            lateral = abs(dx * fy[i] - dy * fx[i])
+            if abs(fx[i] * btx[m] + fy[i] * bty[m]) < 0.8 or lateral > bhalf[m]:
+                continue  # not driving along this road, or in a lane that does not meet it
+            line = along - bdepth[m] / 2.0 - 0.5 - car_length / 2.0  # gap from the bumper
+            if line > -0.5 and line < horizon and line < best:
+                best, best_lead = line, 0.0  # already over the stripes: carry on and clear them
         g = max(best, 0.05)
         ahead = rprof[off[i] + min(cell[i] + 1, max(int(lens[i] / ds) - 1, 0))]
         wanted = max(ahead * factor[i], 0.1)
@@ -170,8 +213,12 @@ def step_cars(
     conflict_time: float = 5.0,
     stop_margin: float = 2.0,
     cell_m: float = 150.0,
+    busy: tuple[np.ndarray[Any, Any], ...] | None = None,
 ) -> None:
     """Advance every car by ``dt``, updating ``s`` (metres along the route), ``v`` and ``waited``.
+
+    ``busy`` is ``(x, y, tx, ty, half_width, depth)`` of each crossing someone is standing on; cars
+    driving along that road stop at its line. ``None`` means no one is crossing anywhere.
 
     ``factor`` scales each car's free-road speed (1 normal, 0 holds it near a stop); it is how a
     command slows or holds a car.
@@ -191,7 +238,7 @@ def step_cars(
     _step(
         s, v, waited, patience, factor, off, rxy, rhead, rprof, rrank, lens, ds, dt, accel,
         comfort_brake, max_brake, time_gap, min_gap, car_length, horizon, conflict_radius,
-        conflict_time, stop_margin, cell_m,
+        conflict_time, stop_margin, cell_m, *(busy or tuple(np.zeros(0) for _ in range(6))),
     )  # fmt: skip
 
 

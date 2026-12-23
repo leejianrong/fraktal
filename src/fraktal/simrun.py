@@ -34,6 +34,7 @@ from fraktal.sim import SimConfig, World
 
 COMMAND_KINDS = ("speed_factor",)
 FORMAT = "fraktal-run-1"
+CHECKPOINT_ARRAYS = ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop", "p_next", "p_wait")
 
 
 class RunError(ValueError):
@@ -121,7 +122,7 @@ def _save_checkpoint(out: Path, world: World) -> None:
     ck = world.checkpoint()
     path = _checkpoint_path(out, world.tick)
     path.parent.mkdir(parents=True, exist_ok=True)
-    arrays = {k: ck[k] for k in ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop")}
+    arrays = {k: ck[k] for k in CHECKPOINT_ARRAYS}
     np.savez(path, tick=ck["tick"], chain=np.frombuffer(ck["chain"], dtype="uint8"), **arrays)
 
 
@@ -130,7 +131,7 @@ def load_checkpoint(out: Path, tick: int) -> dict[str, Any]:
     if not path.exists():
         raise RunError(f"no checkpoint at tick {tick} in {out}")
     with np.load(path, allow_pickle=False) as z:
-        names = ("s", "v", "waited", "factor", "p_arc", "p_pos", "p_stop")
+        names = CHECKPOINT_ARRAYS
         return {"tick": int(z["tick"]), "chain": z["chain"].tobytes(), **{k: z[k] for k in names}}
 
 
