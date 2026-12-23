@@ -1,4 +1,5 @@
 import dataclasses
+from typing import Any
 
 import geopandas as gpd
 import numpy as np
@@ -89,7 +90,7 @@ def test_the_step_matches_the_all_pairs_kernel_it_was_moved_from() -> None:
     s0 = np.concatenate([np.arange(12) * 14.0, np.arange(12) * 14.0 + 3.0])
     v0 = np.full(n, 8.0)
     lens = np.full(n, float(length))
-    kw = dict(accel=2.5, comfort_brake=2.5, max_brake=7.0, dt=0.1)
+    kw: dict[str, Any] = dict(accel=2.5, comfort_brake=2.5, max_brake=7.0, dt=0.1)
     ref_s, ref_v = traffic.simulate_interacting(
         profile,
         xy,
