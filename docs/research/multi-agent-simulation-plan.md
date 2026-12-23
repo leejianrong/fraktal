@@ -281,6 +281,29 @@ CLI is flat, so these are `sim-run` and `sim-replay`, not `sim run` and `sim rep
   not reach the recorded hash. Bad input is refused before anything is written.
 - Replay from a checkpoint on disk reaches the same hash as replay from tick 0.
 
+## Status after FRK-185a (2026-12-23): people on a crossing-only network
+
+FRK-185 is built in two PRs; this is the first. People are now in the stepped world, and they can
+cross a road only on a painted zebra.
+
+- `markings.zebra_crossings(road_lines, biome)` gives the zebras the scene draws, as data (position,
+  road direction and width). The painter uses the same site list, and its output is byte-identical
+  to before. A biome whose style has no zebras (rural, `khartoum_city`) has no crossings, and then
+  nobody crosses a road at all.
+- `walknet.build(graph, crossings)` makes the walking network: a footpath each side of every road,
+  corners where footpaths meet at a junction, and one *cross* arc per zebra joining the two sides.
+  Footpaths stop clear of the roads that meet at a junction; a dead end turns people round.
+- `kernels/walkstep.py` steps people along arcs (pace, random stops, a seeded choice at each node, no
+  U-turn unless forced) with hashed draws, so it is deterministic and resumable like the cars.
+- `World(graph, seed, config, crossings)` with `SimConfig.people_per_km`; hash, checkpoint and
+  `people_snapshot()` include people. `sim-run --people-per-km N` reads the world's biome for the
+  zebras, `states.parquet` now has `kind` and `agent` columns (cars and people), and a replay refuses
+  different crossings.
+- Test: over 5 simulated minutes of 80 people per km, every sample that falls inside a carriageway
+  lies on a zebra, and people did cross.
+- Not yet (FRK-185b): cars do not slow for people and people do not wait for a gap, so people can
+  still step in front of a car. Walkers also never leave the tile (they turn round at its edge).
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

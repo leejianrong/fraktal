@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import hashlib
 import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from fraktal import walknet
 from fraktal.agents import (
     GRID_M,
     SIM_DT,
@@ -30,9 +32,9 @@ from fraktal.agents import (
     plan_cars,
 )
 from fraktal.ids import substream
-from fraktal.kernels import simrng, simstep, traffic
-
-PURPOSE_PATIENCE = 1  # how long a car waits at a crossing before it stops giving way
+from fraktal.kernels import simrng, simstep, traffic, walkstep
+from fraktal.kernels.simrng import PURPOSE_PATIENCE
+from fraktal.markings import Zebra
 
 
 @dataclass(frozen=True)
@@ -42,6 +44,11 @@ class SimConfig:
     patience_s: float = 5.0  # a car that has stood still this long stops giving way
     patience_jitter: float = 0.25  # each car's patience is this fraction either side, by hash
     cell_m: float = 150.0  # neighbour grid; see ``simstep.step_cars``
+    people_per_km: float = 0.0  # per kilometre of road, both sides together
+    walk_speed_mps: float = 1.4
+    walk_spread: float = 0.2  # each person's pace is the walking speed times 1 +- this
+    stops_per_min: float = 2.0  # how often someone stops (to chat, look, wait)
+    stop_s: tuple[float, float] = (2.0, 8.0)  # how long a stop lasts
 
 
 def _join(parts: list[np.ndarray[Any, Any]]) -> np.ndarray[Any, Any]:
@@ -54,14 +61,25 @@ def run_key(seed: int) -> int:
 
 
 class World:
-    """Cars on a road graph, advanced one tick (``SIM_DT`` seconds) at a time."""
+    """Cars and people on a road graph, advanced one tick (``SIM_DT`` seconds) at a time.
 
-    def __init__(self, graph: Graph, seed: int, config: SimConfig | None = None) -> None:
+    People walk the footpaths and cross only at ``crossings`` (painted zebras, from
+    ``markings.zebra_crossings``): see ``walknet``.
+    """
+
+    def __init__(
+        self,
+        graph: Graph,
+        seed: int,
+        config: SimConfig | None = None,
+        crossings: Sequence[Zebra] = (),
+    ) -> None:
         self.config = config or SimConfig()
         tc = self.config.traffic
         _check_side(tc.drive_side)
-        if tc.cars_per_km < 0 or self.config.duration_s <= 0:
-            raise AgentError("cars_per_km must not be negative and duration_s must be positive")
+        c = self.config
+        if tc.cars_per_km < 0 or c.people_per_km < 0 or c.duration_s <= 0 or c.walk_speed_mps <= 0:
+            raise AgentError("densities must not be negative; duration and walk speed positive")
         self.seed = seed
         self.key = run_key(seed)
         n = int(round(tc.cars_per_km * graph.total_length_m() / 1000.0)) if graph.edges else 0
@@ -83,8 +101,30 @@ class World:
         self.factor = np.ones(n)  # set by ``speed_factor`` commands
         jitter = simrng.uniform(self.key, np.arange(n), 0, PURPOSE_PATIENCE) * 2.0 - 1.0
         self._patience = self.config.patience_s * (1.0 + self.config.patience_jitter * jitter)
+        self.crossings = list(crossings)
+        self._init_people(graph, n)
         self.tick = 0
         self._chain = hashlib.sha256(f"fraktal-sim-1|{self.key}|{n}".encode()).digest()
+
+    def _init_people(self, graph: Graph, n_cars: int) -> None:
+        c = self.config
+        count = int(round(c.people_per_km * graph.total_length_m() / 1000.0)) if graph.edges else 0
+        self.net = walknet.build(graph, self.crossings) if count else None
+        self.people_ids = [f"person-{k:04d}" for k in range(count)]
+        self.p_arc = np.zeros(count, dtype="int64")
+        self.p_pos = np.zeros(count)
+        self.p_stop = np.zeros(count)  # seconds a person still has to stand
+        self.p_pace = np.zeros(count)
+        if self.net is None:
+            return
+        rng = substream(self.seed, "pedestrians")
+        walkable = np.flatnonzero(self.net.arc_kind != walknet.CROSS)
+        if len(walkable) == 0:
+            raise AgentError("the roads have no footpaths to walk on")
+        weight = self.net.arc_len[walkable]
+        self.p_arc = walkable[rng.choice(len(walkable), size=count, p=weight / weight.sum())]
+        self.p_pos = rng.uniform(0.0, 1.0, count) * self.net.arc_len[self.p_arc]
+        self.p_pace = c.walk_speed_mps * (1.0 + c.walk_spread * rng.uniform(-1.0, 1.0, count))
 
     @property
     def t(self) -> float:
@@ -104,6 +144,12 @@ class World:
                 ds=GRID_M, dt=SIM_DT, accel=tc.max_accel, comfort_brake=tc.comfort_brake,
                 max_brake=tc.max_brake * 2.0, cell_m=self.config.cell_m,
             )  # fmt: skip
+            if self.net is not None:
+                walkstep.step_people(
+                    self.p_arc, self.p_pos, self.p_stop, self.p_pace, self.net, key=self.key,
+                    tick=self.tick, dt=SIM_DT, stops_per_min=self.config.stops_per_min,
+                    stop_s=self.config.stop_s,
+                )  # fmt: skip
             self.tick += 1
             h = hashlib.sha256(self._chain)
             h.update(self.tick.to_bytes(8, "little"))
@@ -111,6 +157,8 @@ class World:
             h.update(self.v.tobytes())
             h.update(self.waited.tobytes())
             h.update(self.factor.tobytes())
+            for a in (self.p_arc, self.p_pos, self.p_stop):
+                h.update(a.tobytes())
             self._chain = h.digest()
 
     def speed_factor(self, car: str, value: float) -> None:
@@ -142,6 +190,25 @@ class World:
             "speed": self.v.copy(),
         }
 
+    def people_snapshot(self) -> dict[str, np.ndarray[Any, Any]]:
+        """Position, heading and speed (0 while standing) of every person now."""
+        n = len(self.people_ids)
+        if self.net is None:
+            z = np.zeros(0)
+            return {"x": z, "y": z.copy(), "heading": z.copy(), "speed": z.copy()}
+        net = self.net
+        first = net.arc_off[self.p_arc]
+        segments = net.arc_off[self.p_arc + 1] - first - 1
+        at = np.minimum(self.p_pos / net.arc_len[self.p_arc], 1.0) * segments
+        k = np.minimum(at.astype("int64"), segments - 1)
+        w = (at - k)[:, None]
+        a, b = net.pts[first + k], net.pts[first + k + 1]
+        xy = a * (1 - w) + b * w
+        head = np.arctan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0])
+        speed = np.where(self.p_stop > 0.0, 0.0, self.p_pace)
+        assert xy.shape == (n, 2)
+        return {"x": xy[:, 0], "y": xy[:, 1], "heading": head, "speed": speed}
+
     def checkpoint(self) -> dict[str, Any]:
         """What changes as a run goes on; routes are rebuilt from ``(graph, seed, config)``."""
         return {
@@ -151,14 +218,22 @@ class World:
             "v": self.v.copy(),
             "waited": self.waited.copy(),
             "factor": self.factor.copy(),
+            "p_arc": self.p_arc.copy(),
+            "p_pos": self.p_pos.copy(),
+            "p_stop": self.p_stop.copy(),
         }
 
     def restore(self, state: dict[str, Any]) -> None:
-        if len(state["s"]) != len(self.ids):
-            raise AgentError("checkpoint is from a world with a different number of cars")
+        if len(state["s"]) != len(self.ids) or len(state["p_arc"]) != len(self.people_ids):
+            raise AgentError("checkpoint is from a world with a different number of cars or people")
         self.tick, self._chain = int(state["tick"]), bytes(state["chain"])
         self.s[:], self.v[:], self.waited[:] = state["s"], state["v"], state["waited"]
         self.factor[:] = state["factor"]
+        self.p_arc[:], self.p_pos[:], self.p_stop[:] = (
+            state["p_arc"],
+            state["p_pos"],
+            state["p_stop"],
+        )
 
 
 __all__ = ["PURPOSE_PATIENCE", "SimConfig", "World", "run_key"]
