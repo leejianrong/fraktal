@@ -366,3 +366,36 @@ def test_an_aerial_trajectory_ignores_the_street_and_follow_options() -> None:
     poses = camera.trajectory("still", 500.0, 3, **kept)
     assert len(poses) == 1
     assert render3d.trajectory_options(None) == {}
+
+
+def test_a_render_can_draw_a_baked_run_instead_of_simulating(world: Path, tmp_path: Path) -> None:
+    """FRK-198: the tracks come from a `sim-bake` of a run; the labels are checked against them."""
+    where = ["--center", str(CENTER[0]), str(CENTER[1]), "--size-m", "1000", "--json"]
+    run, baked = tmp_path / "run", tmp_path / "baked"
+    sim = ["sim-run", str(world), *where, "--out", str(run), "--duration-s", "3", "--seed", "4"]
+    assert main([*sim, "--cars-per-km", "40", "--people-per-km", "30"]) == 0
+    bake = ["sim-bake", str(world), str(run), "--out", str(baked), "--json"]
+    assert main([*bake, "--fps", "4", "--car-style", "mesh"]) == 0
+    options = {"fps": 4.0, "duration_s": 1.0}
+    meta = render3d.render(
+        world, tmp_path / "b", CENTER, 1000.0, 0.5, seed=4, trajectory="orbit", frame_px=64,
+        camera_options=options, script=fake(tmp_path, TRAFFIC_BLENDER),
+        traffic={"baked": str(baked)},
+    )  # fmt: skip
+    cars = json.loads((baked / "agents.json").read_text())
+    drawn = json.loads((tmp_path / "b" / "scene" / "agents.json").read_text())
+    assert drawn["ids"] == cars["ids"] and drawn["car_style"] == "mesh"
+    assert drawn["x"] == [
+        row[:4] for row in cars["x"]
+    ]  # the run's own positions, cropped to 4 frames
+    assert len(drawn["t"]) == len(meta["frames"]) == 4
+    assert meta["traffic"]["cars"] == len(cars["ids"]) and meta["traffic"]["people"] > 0
+    table = json.loads((tmp_path / "b" / "tracks.json").read_text())
+    seen = [t for t in table["tracks"] if t["detections"]]
+    assert [t["id"] for t in seen] == ["car-0000"] and len(seen[0]["detections"]) == 4
+    with pytest.raises(ValueError, match="bake with the render's fps"):
+        render3d.render(
+            world, tmp_path / "wrong", CENTER, 1000.0, 0.5, seed=4, trajectory="orbit",
+            frame_px=64, camera_options={"fps": 5.0, "duration_s": 1.0},
+            script=fake(tmp_path, TRAFFIC_BLENDER), traffic={"baked": str(baked)},
+        )  # fmt: skip

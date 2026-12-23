@@ -308,6 +308,15 @@ def render(
         """Moving cars (and people) at ``times``, replacing the parked cars."""
         nonlocal moving, walkers, flyers, config
         roads, bounds, side = agents.tile_roads(world_dir, center_lonlat, scene["size_m"], gsd_m)
+        if (traffic or {}).get("baked"):  # FRK-198: a run's own tracks, not a fresh simulation
+            moving, walkers, style = agents.load_baked(traffic["baked"], times)  # type: ignore[index]
+            config = agents.TrafficConfig(drive_side=side)
+            (out_dir / "scene" / "agents.json").write_text(
+                json.dumps({**moving.as_dict(), "car_style": style}) + "\n"
+            )
+            if walkers is not None:
+                (out_dir / "scene" / "people.json").write_text(json.dumps(walkers.as_dict()) + "\n")
+            return
         config = agents.TrafficConfig(
             cars_per_km=float((traffic or {}).get("cars_per_km", 6.0)),
             drive_side=str((traffic or {}).get("drive_side") or side),
