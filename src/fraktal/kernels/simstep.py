@@ -92,29 +92,41 @@ def _step(  # noqa: PLR0913, PLR0915
     bty: np.ndarray[Any, Any],
     bhalf: np.ndarray[Any, Any],
     bdepth: np.ndarray[Any, Any],
+    avatar: np.ndarray[Any, Any],
 ) -> None:
     n = len(s)
-    px, py, head, cell = _positions(s, off, rxy, rhead, lens, ds)
+    total = n + len(avatar)  # the avatars, driven from outside, are neighbours after the cars
+    car_x, car_y, car_head, cell = _positions(s, off, rxy, rhead, lens, ds)
+    px, py, head = np.empty(total), np.empty(total), np.empty(total)
+    speed, rank = np.empty(total), np.empty(total)
+    for i in range(n):
+        px[i], py[i], head[i], speed[i] = car_x[i], car_y[i], car_head[i], v[i]
+        rank[i] = rrank[off[i] + cell[i]]
+    for a in range(len(avatar)):
+        px[n + a], py[n + a], head[n + a], speed[n + a] = (
+            avatar[a, 0],
+            avatar[a, 1],
+            avatar[a, 2],
+            avatar[a, 3],
+        )
+        rank[n + a] = 9.0  # a person at the wheel goes first
     fx = np.cos(head)
     fy = np.sin(head)
-    rank = np.empty(n)
-    for i in range(n):
-        rank[i] = rrank[off[i] + cell[i]]
     # uniform grid, counting sort: cars stay in index order inside a cell
     x0, y0 = px.min(), py.min()
     size = max(cell_m, max(px.max() - x0, py.max() - y0) / 1024.0)
     gx = int((px.max() - x0) / size) + 1
     gy = int((py.max() - y0) / size) + 1
-    where = np.empty(n, dtype=np.int64)
+    where = np.empty(total, dtype=np.int64)
     start = np.zeros(gx * gy + 1, dtype=np.int64)
-    for i in range(n):
+    for i in range(total):
         where[i] = int((py[i] - y0) / size) * gx + int((px[i] - x0) / size)
         start[where[i] + 1] += 1
     for k in range(gx * gy):
         start[k + 1] += start[k]
     fill = start[:-1].copy()
-    order = np.empty(n, dtype=np.int64)
-    for i in range(n):
+    order = np.empty(total, dtype=np.int64)
+    for i in range(total):
         order[fill[where[i]]] = i
         fill[where[i]] += 1
     acc = np.empty(n)
@@ -145,10 +157,10 @@ def _step(  # noqa: PLR0913, PLR0915
                     if in_lane and (-(dx * fx[j] + dy * fy[j])) > 0.0 and j > i:
                         in_lane = False  # two cars cannot lead each other: the lower index leads
                     gap = along - car_length if in_lane else np.inf
-                    lead_v = v[j]
+                    lead_v = speed[j]
                     if not in_lane:
-                        rvx = fx[j] * v[j] - fx[i] * v[i]
-                        rvy = fy[j] * v[j] - fy[i] * v[i]
+                        rvx = fx[j] * speed[j] - fx[i] * v[i]
+                        rvy = fy[j] * speed[j] - fy[i] * v[i]
                         speed2 = rvx * rvx + rvy * rvy + 1e-9
                         tca = min(max(-(dx * rvx + dy * rvy) / speed2, 0.0), conflict_time)
                         closest = np.hypot(dx + rvx * tca, dy + rvy * tca)
@@ -214,11 +226,15 @@ def step_cars(
     stop_margin: float = 2.0,
     cell_m: float = 150.0,
     busy: tuple[np.ndarray[Any, Any], ...] | None = None,
+    avatar: np.ndarray[Any, Any] | None = None,
 ) -> None:
     """Advance every car by ``dt``, updating ``s`` (metres along the route), ``v`` and ``waited``.
 
     ``busy`` is ``(x, y, tx, ty, half_width, depth)`` of each crossing someone is standing on; cars
     driving along that road stop at its line. ``None`` means no one is crossing anywhere.
+
+    ``avatar`` is ``(k, 4)``: x, y, heading and speed of cars driven from outside (a player), which
+    the cars follow and give way to like any car but that has priority over them.
 
     ``factor`` scales each car's free-road speed (1 normal, 0 holds it near a stop); it is how a
     command slows or holds a car.
@@ -235,10 +251,12 @@ def step_cars(
         )
     if min(accel, comfort_brake, max_brake, dt, time_gap, car_length, ds, cell_m) <= 0:
         raise ValueError("accel, brakes, dt, ds, cell_m, time_gap and car_length must be positive")
+    bx, by, btx, bty, bhalf, bdepth = busy or tuple(np.zeros(0) for _ in range(6))
+    drivers = np.zeros((0, 4)) if avatar is None else np.ascontiguousarray(avatar, dtype="float64")
     _step(
         s, v, waited, patience, factor, off, rxy, rhead, rprof, rrank, lens, ds, dt, accel,
         comfort_brake, max_brake, time_gap, min_gap, car_length, horizon, conflict_radius,
-        conflict_time, stop_margin, cell_m, *(busy or tuple(np.zeros(0) for _ in range(6))),
+        conflict_time, stop_margin, cell_m, bx, by, btx, bty, bhalf, bdepth, drivers,
     )  # fmt: skip
 
 
