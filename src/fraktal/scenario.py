@@ -25,6 +25,7 @@ import difflib
 import hashlib
 import json
 import math
+import os
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
@@ -34,6 +35,7 @@ from fraktal import mind as mind_mod
 from fraktal import simrun, walknet
 from fraktal.agents import SIM_DT, AgentError, Graph, TrafficConfig
 from fraktal.markings import Zebra
+from fraktal.semula_model import SemulaModel
 from fraktal.sim import SimConfig, World
 
 EVENT_KINDS = ("road_closure", "speed_factor", "group_goal", "scripted_avatar")
@@ -81,7 +83,9 @@ class MindSpec:
     blocked_s: float = 5.0
     calls_per_s: float = 2.0
     total_calls: int = 100
-    model: str = "scripted"
+    model: str = "scripted"  # or "semula" (the server is SEMULA_URL)
+    project: str = "fraktal"  # the semula project the calls and recordings belong to
+    batch: int = 25  # observations per semula request (its walkers are asked on the same tick)
 
 
 @dataclass(frozen=True)
@@ -206,7 +210,7 @@ def _bad(where: str, why: str) -> Any:
 
 def _mind(raw: Any) -> MindSpec:
     d = _mapping("mind", raw, ("agents", "heroes", "period_s", "latency_s", "blocked_s", "budget",
-                               "model"))  # fmt: skip
+                               "model", "semula"))  # fmt: skip
     if ("agents" in d) == ("heroes" in d):
         raise ScenarioError(
             "mind.agents: give agents (names) or heroes (a count), not both or neither"
@@ -230,9 +234,17 @@ def _mind(raw: Any) -> MindSpec:
         if "total_calls" in b:
             kw["total_calls"] = int(_number("mind.budget.total_calls", b["total_calls"], 0.0, 1e6))
     if "model" in d:
-        if d["model"] != "scripted":
-            raise ScenarioError(f"mind.model: {d['model']!r} is not available yet (scripted)")
-        kw["model"] = "scripted"
+        if d["model"] not in ("scripted", "semula"):
+            raise ScenarioError(f"mind.model: {d['model']!r} is not one of scripted, semula")
+        kw["model"] = d["model"]
+    if "semula" in d:
+        sm = _mapping("mind.semula", d["semula"], ("project", "batch"))
+        if "project" in sm:
+            if not isinstance(sm["project"], str) or not sm["project"].strip():
+                raise ScenarioError("mind.semula.project: must be a name")
+            kw["project"] = sm["project"]
+        if "batch" in sm:
+            kw["batch"] = int(_number("mind.semula.batch", sm["batch"], 1.0, 100.0))
     return MindSpec(**kw)
 
 
@@ -378,9 +390,14 @@ def build_mind(scenario: Scenario, world: Any) -> mind_mod.Mind | None:
         raise ScenarioError("mind.heroes: the world has no walker who can be asked")
     cfg = mind_mod.MindConfig(
         names, spec.period_s, max(1, round(spec.latency_s / SIM_DT)), spec.blocked_s,
-        spec.calls_per_s, spec.total_calls,
+        spec.calls_per_s, spec.total_calls, stagger=spec.model != "semula",
     )  # fmt: skip
-    return mind_mod.Mind(cfg, mind_mod.ScriptedModel())
+    model: mind_mod.Model = mind_mod.ScriptedModel()
+    if spec.model == "semula":
+        model = SemulaModel(
+            os.environ.get("SEMULA_URL", "http://127.0.0.1:8080"), spec.project, batch=spec.batch
+        )
+    return mind_mod.Mind(cfg, model)
 
 
 @dataclass
