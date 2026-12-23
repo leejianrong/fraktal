@@ -578,6 +578,8 @@ def _sim_setup(args: argparse.Namespace) -> tuple[Any, list[Any], Any, dict[str,
     """The road graph, zebras, config and run metadata that ``sim-run`` and ``sim-serve`` share."""
     from fraktal import sim
 
+    if not args.center:
+        args.center = json.loads((args.world / "world.json").read_text())["center_lonlat"]
     roads, bounds, world_side = agents.tile_roads(
         args.world, (args.center[0], args.center[1]), args.size_m
     )
@@ -665,7 +667,8 @@ def _sim_serve_args(parser: argparse.ArgumentParser) -> None:
 
 def _sim_common_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("world", type=Path, help="a world directory (from `fraktal generate`)")
-    parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"), required=True)
+    parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"),
+                        help="default: the world's centre, as `fraktal scene` uses")  # fmt: skip
     parser.add_argument("--out", type=Path, required=True, help="run directory to write")
     parser.add_argument("--size-m", type=float, default=500.0, help="tile side in metres")
     parser.add_argument("--seed", type=int, default=0)

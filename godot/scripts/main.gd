@@ -6,6 +6,9 @@ extends Node3D
 ##   --mode MODE       start as car (default), person or drone
 ##   --autodrive       a fixed scripted run of the current mode instead of the keyboard
 ##   --no-agents       do not replay the cars, people and drones beside the tile
+##   --live URL        take the cars and people from a running `fraktal sim-serve` (ws://host:port)
+##                     instead of the recorded tracks; your car is sent to it as an avatar
+##   --live-selftest   with --live and no window: check frames, counts and the avatar ack, exit 0 or 1
 ##   --selftest        no window needed: load, drive 60 s of steps, check, print STATE, exit 0 or 1
 ##   --bench SECONDS   autodrive for that long, print frame statistics, exit
 ##   --cam X,Y,Z,H,P   a fixed camera (tile metres, heading and pitch in radians), for screenshots
@@ -20,6 +23,12 @@ var car: Car
 var walker: Walker
 var drone: Drone
 var agents: Agents
+var live: Live
+var _live_built := false
+var _live_sent_tick := -1
+var _live_avatar := false
+var _live_first: Dictionary = {}
+var _live_wait := 0.0
 var mode := "car"
 var camera: Camera3D
 var hud: Label
@@ -48,7 +57,15 @@ func _ready() -> void:
 	agents.name = "Agents"
 	add_child(agents)
 	tile.crowd = agents
-	if not args.has("no-agents"):
+	if args.has("live"):
+		live = Live.new()
+		live.name = "Live"
+		add_child(live)
+		var err := live.open(String(args["live"]))
+		if err != OK:
+			_fail("cannot open %s (error %d)" % [args["live"], err])
+			return
+	elif not args.has("no-agents"):
 		agents.load_agents(scene_dir, tile)
 		_log("agents_loaded", agents.stats)
 	walker = Walker.new()
@@ -58,6 +75,8 @@ func _ready() -> void:
 	if args.has("selftest"):
 		_selftest()
 		return
+	if args.has("live-selftest"):
+		return  # no window: _process drives it
 	_environment()
 	_camera_and_hud()
 	_set_mode(String(args.get("mode", "car")))
@@ -176,7 +195,8 @@ func _physics_process(_delta: float) -> void:
 			drone.look(0.0, look_up * 1.2 * DT)
 			drone.step(fwd, side, _axis(KEY_E, KEY_Q), turn, _key(KEY_SHIFT), DT, tile)
 	clock += DT
-	agents.update(clock, tile)
+	if live == null:
+		agents.update(clock, tile)
 	if Input.is_key_pressed(KEY_R):
 		var s := _start(args.get("scene", OS.get_environment("FRAKTAL_SCENE")))
 		_place_all(s[0], s[1], s[2])
@@ -273,6 +293,8 @@ func _follow(weight: float) -> void:
 
 
 func _process(delta: float) -> void:
+	if live != null:
+		_live_step(delta)
 	if camera == null:
 		return
 	_follow(1.0 - exp(-6.0 * delta))
@@ -288,6 +310,50 @@ func _process(delta: float) -> void:
 				absf(car.speed) * 3.6, car.wall_hits, Engine.get_frames_per_second()]
 	if args.has("bench") and clock >= float(args["bench"]):
 		_finish_bench()
+
+
+## One frame of a live session: read the socket, build the shapes on the first hello, place the
+## agents between the last two snapshots, and send the player's car once per simulated tick.
+func _live_step(delta: float) -> void:
+	live.poll()
+	_live_wait += delta
+	if live.is_closed() and not args.has("live-selftest"):
+		_fail("the live session closed")
+		return
+	if not _live_built and not live.hello.is_empty():
+		agents.load_live({"car": live.hello["cars"], "person": live.hello["people"]}, tile)
+		_live_built = true
+		_log("live_connected", live.hello)
+	if _live_built and live.ready_to_draw():
+		if _live_first.is_empty():
+			_live_first = live.cur
+		agents.update_live(live.prev, live.cur, live.alpha(), tile)
+		if live.tick() != _live_sent_tick:
+			_live_sent_tick = live.tick()
+			if mode == "car":
+				live.send_avatar(car.x, car.y, car.heading, car.speed)
+				_live_avatar = true
+			elif _live_avatar:
+				live.send_avatar_off()
+				_live_avatar = false
+	if args.has("live-selftest"):
+		_live_selftest_check()
+
+
+func _live_selftest_check() -> void:
+	if live.frames >= 30 and live.acks >= 1:
+		var moved := 0.0
+		var a: PackedFloat32Array = _live_first["cars"]["x"]
+		var b: PackedFloat32Array = live.cur["cars"]["x"]
+		for k in a.size():
+			moved = maxf(moved, absf(b[k] - a[k]))
+		var ok := live.errors.is_empty() and agents.group_count() > 0 and moved > 0.5 and a.size() == int(live.hello["cars"])
+		print("LIVE frames %d, cars %d, people %d, acks %d, moved %.1f, errors %s" % [
+			live.frames, a.size(), live.cur["people"]["x"].size(), live.acks, moved, live.errors])
+		get_tree().quit(0 if ok else 1)
+	elif _live_wait > 30.0:
+		print("LIVE timeout: frames %d, acks %d, errors %s" % [live.frames, live.acks, live.errors])
+		get_tree().quit(1)
 
 
 func _finish_bench() -> void:

@@ -79,16 +79,39 @@ Three modes; keys 1, 2 and 3 switch, and the new one starts where you are.
 `--mode car|person|drone` (start in that mode), `--autodrive` (a scripted run of the current mode), `--bench SECONDS [--shot out.png]` (frame statistics),
 `--selftest` (headless check, exit code 0 or 1), `--assets DIR`.
 
+## 3b. A live world (FRK-184)
+
+Instead of the recorded loop, the viewer can show a running simulation: cars and people that stop
+for each other and for you. Start the server on the same world and tile, then point the viewer at it:
+
+```bash
+uv sync --group sim                       # the websockets package, once
+uv run fraktal scene WORLD --out /tmp/scene --size-m 400
+uv run fraktal sim-serve WORLD --out /tmp/run --size-m 400 --cars-per-km 25 --people-per-km 40
+godot --path godot -- --scene /tmp/scene --live ws://127.0.0.1:8765
+```
+
+Both commands default to the world's centre, so the same `--size-m` is all that has to match. The
+server waits for the viewer, steps at real time (10 Hz) and the viewer interpolates between snapshots.
+Your car is sent to it as the avatar (about ten times a second, only in car mode): traffic follows
+and stops for it, and people at a zebra wait for it. It is the one avatar a session has; switch to
+person or drone and it is taken away. Everything you did is in `/tmp/run`, and `fraktal sim-replay
+WORLD /tmp/run` reproduces it exactly. `--live-selftest` is the headless check (30 frames, the counts,
+an ack for the avatar). On WSL point the viewer at the Windows host's address if the server runs
+there; the server binds to localhost unless you pass `--host`, and has no authentication.
+
 ## Tests
 
-`pytest -m integration tests/integration/test_godot_viewer.py` runs the headless self-test twice on a
+`pytest -m integration tests/integration/test_godot_live.py` starts a `sim-serve` session, connects
+the headless viewer, and replays the run it left. `pytest -m integration tests/integration/test_godot_viewer.py` runs the headless self-test twice on a
 generated tile and requires the same final state. It finds Godot through `FRAKTAL_GODOT`, `godot` on
 PATH or `~/.local/opt/godot-*/`, and is skipped without one. CI does not install Godot yet.
 
 ## Limits
 
-Not the Cycles look, no labels or depth yet, stand-in trees, no agents, no people or drone. See the plan
-doc for what the engine will not reproduce.
+Not the Cycles look, no labels or depth yet, stand-in trees. The live world has no drone or walking
+avatar (only your car), and the viewer does not reconnect if the session ends. See the plan doc for
+what the engine will not reproduce.
 
 ## 4. A Windows demo zip
 
