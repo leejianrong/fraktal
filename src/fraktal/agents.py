@@ -580,23 +580,11 @@ def simulate_drones(
     return Tracks(ids, t, x, y, wrapped, speed, kind="drone", z=z)
 
 
-def simulate_cars(
-    graph: Graph, times: Any, seed: int, config: TrafficConfig | None = None
-) -> Tracks:
-    """Cars on ``graph`` at each of ``times`` (seconds, ascending, the first is the start)."""
-    config = config or TrafficConfig()
-    _check_side(config.drive_side)
-    t = np.asarray(times, dtype="float64")
-    if t.ndim != 1 or len(t) < 1 or np.any(np.diff(t) < 0):
-        raise AgentError("times must be a non-empty ascending 1D array")
-    if config.cars_per_km < 0:
-        raise AgentError("cars_per_km must not be negative")
-    n = int(round(config.cars_per_km * graph.total_length_m() / 1000.0))
-    empty = np.zeros((0, len(t)))
-    if n == 0 or not graph.edges:
-        return Tracks([], t, empty, empty, empty, empty)
+def plan_cars(
+    graph: Graph, n: int, duration: float, seed: int, config: TrafficConfig
+) -> tuple[list[_Path], list[float], list[float]]:
+    """Start place, route and speed of ``n`` cars that must keep driving for ``duration`` s."""
     rng = substream(seed, "traffic")
-    duration = float(t[-1] - t[0])
     lengths = np.array([e.length for e in graph.edges])
     starts: list[tuple[int, float]] = []
     for _ in range(n):
@@ -624,6 +612,26 @@ def simulate_cars(
         v0.append(
             float(path.cap[min(int(along), len(path.cap) - 1)]) * float(rng.uniform(0.7, 1.0))
         )
+    return paths, s0, v0
+
+
+def simulate_cars(
+    graph: Graph, times: Any, seed: int, config: TrafficConfig | None = None
+) -> Tracks:
+    """Cars on ``graph`` at each of ``times`` (seconds, ascending, the first is the start)."""
+    config = config or TrafficConfig()
+    _check_side(config.drive_side)
+    t = np.asarray(times, dtype="float64")
+    if t.ndim != 1 or len(t) < 1 or np.any(np.diff(t) < 0):
+        raise AgentError("times must be a non-empty ascending 1D array")
+    if config.cars_per_km < 0:
+        raise AgentError("cars_per_km must not be negative")
+    n = int(round(config.cars_per_km * graph.total_length_m() / 1000.0))
+    empty = np.zeros((0, len(t)))
+    if n == 0 or not graph.edges:
+        return Tracks([], t, empty, empty, empty, empty)
+    duration = float(t[-1] - t[0])
+    paths, s0, v0 = plan_cars(graph, n, duration, seed, config)
     width = max(len(p.s) for p in paths)
     cap = np.zeros((n, width))
     for k, p in enumerate(paths):
@@ -667,5 +675,5 @@ def simulate_cars(
 
 __all__ = [
     "AgentError", "Graph", "Tracks", "TrafficConfig", "WalkerConfig", "build_graph", "lane",
-    "simulate_cars", "simulate_people", "verge", "draw_tracks", "tile_roads",
+    "plan_cars", "simulate_cars", "simulate_people", "verge", "draw_tracks", "tile_roads",
 ]  # fmt: skip
