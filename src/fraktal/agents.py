@@ -128,6 +128,53 @@ class Tracks:
         }
 
 
+def tracks_from_dict(d: dict[str, Any]) -> Tracks:
+    """The inverse of ``Tracks.as_dict`` (the ``agents.json`` and ``people.json`` files)."""
+    z = d.get("z")
+    return Tracks(
+        list(d["ids"]), np.array(d["t"], dtype="float64"),
+        np.array(d["x"], dtype="float64").reshape(len(d["ids"]), -1),
+        np.array(d["y"], dtype="float64").reshape(len(d["ids"]), -1),
+        np.array(d["heading"], dtype="float64").reshape(len(d["ids"]), -1),
+        np.array(d["speed"], dtype="float64").reshape(len(d["ids"]), -1),
+        kind=str(d.get("kind", "car")),
+        z=None if z is None else np.array(z, dtype="float64").reshape(len(d["ids"]), -1),
+    )  # fmt: skip
+
+
+def load_baked(baked: Any, times: Any) -> tuple[Tracks, Tracks | None, str]:
+    """The cars, the people (if any) and the car style of a baked run, for the frames at ``times``.
+
+    The bake has to hold those frame times (same fps, starting at 0): a renderer that took
+    tracks at other times would draw agents where the run never had them.
+    """
+    import json
+    from pathlib import Path
+
+    folder = Path(baked)
+    if not (folder / "agents.json").is_file():
+        raise ValueError(f"{folder} has no agents.json: bake a run with `fraktal sim-bake`")
+    raw = json.loads((folder / "agents.json").read_text())
+    cars = tracks_from_dict(raw)
+    want = np.asarray(times, dtype="float64")
+    if len(cars.t) < len(want) or not np.allclose(cars.t[: len(want)], want, atol=1e-3):
+        raise ValueError(
+            f"the bake in {folder} has frames at {np.round(cars.t[:3], 3).tolist()}..., "
+            f"the render needs {np.round(want[:3], 3).tolist()}...: bake with the render's fps"
+        )
+
+    def crop(t: Tracks) -> Tracks:
+        n = len(want)
+        z = None if t.z is None else t.z[:, :n]
+        return Tracks(t.ids, t.t[:n], t.x[:, :n], t.y[:, :n], t.heading[:, :n], t.speed[:, :n],
+                      t.kind, z)  # fmt: skip
+
+    people = None
+    if (folder / "people.json").is_file():
+        people = crop(tracks_from_dict(json.loads((folder / "people.json").read_text())))
+    return crop(cars), people, str(raw.get("car_style", "boxes"))
+
+
 def tile_roads(
     world_dir: Any, center_lonlat: tuple[float, float], size_m: float, gsd_m: float = 0.5
 ) -> tuple[Any, tuple[float, float, float, float], str]:

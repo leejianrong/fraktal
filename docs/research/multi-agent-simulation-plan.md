@@ -378,6 +378,29 @@ server; the shapes are the ones the replay uses.
   neighbour test): no collision response in the sim, so the viewer's own car physics remains the
   authority on contact. No reconnect.
 
+## Status after FRK-198 (2026-12-23): bake a run for the renderers
+
+`fraktal sim-bake WORLD RUN --out DIR --fps 12 [--start-s S --duration-s D] [--car-style mesh]`
+writes `agents.json` and `people.json` in the format `render3d` and the Godot replay already read
+(`Tracks.as_dict`: ids, t, x, y, heading, speed per agent per frame, millimetres). `render3d
+--traffic --baked DIR` draws those tracks instead of simulating, and checks that the bake holds the
+render's frame times (same fps, from 0), so the labels and `tracks.json` are made against the run.
+
+- **How.** `simrun.bake` steps the run again from its inputs (not from `states.parquet`, so
+  `keep_every` does not matter), applies the logged commands, requires the recorded hash at the end,
+  and samples at the frame times: a frame on a tick is that tick's state exactly, one between two
+  ticks is the linear blend (heading the short way round). Memory is one array per field of agents by
+  frames, so a long run at a high fps should be baked in windows (`--start-s`, `--duration-s`).
+- **Alive mask: not yet.** Nothing in the world spawns or despawns (walkers turn at the tile edge,
+  cars keep their route), so every agent is in every frame and no mask is written. The slice that
+  adds despawning (avatars, groups, scenarios) defines it; a renderer that ignores it would draw dead
+  agents where they stopped.
+- **Not verified here: the Blender render.** The acceptance "0 `tracks.json` mismatches against the
+  label images on a pod render" needs Blender, which this machine does not have, and a paid pod. The
+  fake-Blender render test (`test_render3d.py`) covers the wiring: the baked positions reach
+  `scene/agents.json`, the tracks table is built from them, and a wrong fps is refused. The pod
+  render is a needs-human ask on the card.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

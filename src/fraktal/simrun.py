@@ -28,12 +28,13 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from fraktal.agents import SIM_DT, Graph, TrafficConfig
+from fraktal.agents import SIM_DT, Graph, Tracks, TrafficConfig
 from fraktal.log import emit
 from fraktal.markings import Zebra
 from fraktal.sim import SimConfig, World
 
 COMMAND_KINDS = ("speed_factor", "avatar", "avatar_off")
+FIELDS = ("x", "y", "heading", "speed")
 AVATAR = "player"  # the one avatar a session has: a car driven from outside
 FORMAT = "fraktal-run-1"
 CHECKPOINT_ARRAYS = (
@@ -326,13 +327,10 @@ def load_run(out: Path) -> dict[str, Any]:
     return record  # type: ignore[no-any-return]
 
 
-def replay(
-    graph: Graph, out: Path, from_tick: int | None = None, crossings: Sequence[Zebra] = ()
-) -> dict[str, Any]:
-    """Rerun a run from its inputs alone and check it reaches the recorded ``sim_sha256``.
-
-    With ``from_tick`` the replay starts at that checkpoint instead of tick 0.
-    """
+def _rebuild(
+    graph: Graph, out: Path, crossings: Sequence[Zebra]
+) -> tuple[dict[str, Any], World, dict[int, list[Command]]]:
+    """A run's record, a fresh world at tick 0 and its commands by tick, after the input checks."""
     record = load_run(out)
     if graph_sha256(graph) != record["graph_sha256"]:
         raise RunError("the road graph differs from the one the run was made on")
@@ -342,22 +340,37 @@ def replay(
     log = log_path.read_text()
     if hashlib.sha256(log.encode()).hexdigest() != record["commands_sha256"]:
         raise RunError("commands.jsonl was changed after the run")
-    ticks = int(record["ticks"])
     if crossings_sha256(crossings) != record["crossings_sha256"]:
         raise RunError("the painted crossings differ from the ones the run was made with")
     world = World(graph, int(record["seed"]), _config_from(record["config"]), crossings)
     if len(world.ids) != record["cars"]:
         raise RunError(f"the world has {len(world.ids)} cars, the run had {record['cars']}")
     by_tick: dict[int, list[Command]] = defaultdict(list)
-    for c in parse_commands(log, world.ids, ticks, str(log_path)):
+    for c in parse_commands(log, world.ids, int(record["ticks"]), str(log_path)):
         by_tick[c.tick].append(c)
+    return record, world, by_tick
+
+
+def _check_hash(world: World, record: dict[str, Any]) -> None:
+    if world.sim_sha256 != record["sim_sha256"]:
+        raise RunError(f"replay diverged: {world.sim_sha256} is not {record['sim_sha256']}")
+
+
+def replay(
+    graph: Graph, out: Path, from_tick: int | None = None, crossings: Sequence[Zebra] = ()
+) -> dict[str, Any]:
+    """Rerun a run from its inputs alone and check it reaches the recorded ``sim_sha256``.
+
+    With ``from_tick`` the replay starts at that checkpoint instead of tick 0.
+    """
+    record, world, by_tick = _rebuild(graph, out, crossings)
+    ticks = int(record["ticks"])
     if from_tick is not None:
         world.restore(load_checkpoint(out, from_tick))
     while world.tick < ticks:
         _apply(world, by_tick)
         world.step()
-    if world.sim_sha256 != record["sim_sha256"]:
-        raise RunError(f"replay diverged: {world.sim_sha256} is not {record['sim_sha256']}")
+    _check_hash(world, record)
     return {
         "ok": True,
         "ticks": ticks,
@@ -367,5 +380,81 @@ def replay(
     }
 
 
-__all__ = ["Command", "RunError", "graph_sha256", "load_checkpoint", "load_run", "parse_commands",
-           "replay", "run"]  # fmt: skip
+def _blend(
+    a: dict[str, np.ndarray[Any, Any]], b: dict[str, np.ndarray[Any, Any]], w: float
+) -> dict[str, np.ndarray[Any, Any]]:
+    """The state a fraction ``w`` from ``a`` to ``b`` (heading by the short way round)."""
+    turn = (b["heading"] - a["heading"] + np.pi) % (2.0 * np.pi) - np.pi
+    return {
+        "x": a["x"] + (b["x"] - a["x"]) * w,
+        "y": a["y"] + (b["y"] - a["y"]) * w,
+        "heading": a["heading"] + turn * w,
+        "speed": a["speed"] + (b["speed"] - a["speed"]) * w,
+    }
+
+
+def bake(
+    graph: Graph,
+    out: Path,
+    fps: float,
+    crossings: Sequence[Zebra] = (),
+    start_s: float = 0.0,
+    duration_s: float | None = None,
+) -> tuple[Tracks, Tracks]:
+    """The cars and the people of a run as renderer tracks, at ``fps`` frames a second.
+
+    The run is stepped again from its inputs (so ``keep_every`` does not matter) and has to reach
+    its recorded hash. A frame that falls on a tick is that tick's state; between ticks the state is
+    blended linearly. Times start at 0 at ``start_s``. Nothing spawns or despawns yet, so there is
+    no alive mask: every agent is in every frame.
+    """
+    if not (math.isfinite(fps) and 0.0 < fps <= 240.0):
+        raise RunError("fps must be above 0 and at most 240")
+    record, world, by_tick = _rebuild(graph, out, crossings)
+    ticks = int(record["ticks"])
+    length = ticks * SIM_DT
+    if not 0.0 <= start_s < length:
+        raise RunError(f"start_s {start_s} is outside the run (0 to {length:g} s)")
+    span = length - start_s if duration_s is None else min(duration_s, length - start_s)
+    frames = int(span * fps + 1e-9) + 1
+    if frames < 2:
+        raise RunError("the window holds fewer than two frames: raise fps or the duration")
+    at = (start_s + np.arange(frames) / fps) / SIM_DT  # each frame, in ticks
+    kinds = (
+        ("cars", world.snapshot, world.ids),
+        ("people", world.people_snapshot, world.people_ids),
+    )
+    grids = {k: {f: np.zeros((len(ids), frames)) for f in FIELDS} for k, _, ids in kinds}
+    last = world.snapshot(), world.people_snapshot()
+    nxt = 0
+    while True:  # tick `world.tick` is now; frames up to it are filled from it and the one before
+        now = world.snapshot(), world.people_snapshot()
+        while nxt < frames and at[nxt] <= world.tick + 1e-9:
+            w = 1.0 if world.tick == 0 else float(at[nxt] - (world.tick - 1))
+            for (kind, _, _), before, after in zip(kinds, last, now, strict=True):
+                for f, column in _blend(before, after, w).items():
+                    grids[kind][f][:, nxt] = column
+            nxt += 1
+        if world.tick >= ticks or nxt >= frames:
+            break
+        last = now
+        _apply(world, by_tick)
+        world.step()
+    if world.tick < ticks:  # stopped early: finish so the hash check below still means something
+        while world.tick < ticks:
+            _apply(world, by_tick)
+            world.step()
+    _check_hash(world, record)
+    times = np.arange(frames) / fps
+    made = []
+    for kind, _, ids in kinds:
+        g = grids[kind]
+        made.append(Tracks(list(ids), times, g["x"], g["y"], g["heading"], g["speed"],
+                           kind="car" if kind == "cars" else "person"))  # fmt: skip
+    return made[0], made[1]
+
+
+__all__ = [
+    "Command", "RunError", "bake", "graph_sha256", "load_checkpoint", "load_run", "parse_commands",
+    "replay", "run",
+]  # fmt: skip

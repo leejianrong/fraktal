@@ -439,6 +439,7 @@ def _render3d(args: argparse.Namespace) -> Result:
                     "drones": args.drones,
                     "drone_scale": args.drone_scale,
                     "car_meshes": args.car_meshes,
+                    "baked": str(args.baked) if args.baked else None,
                 }
                 if args.traffic
                 else None
@@ -713,6 +714,50 @@ def _sim_replay_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("world", type=Path, help="the world directory the run was made on")
     parser.add_argument("run", type=Path, help="a run directory (from `fraktal sim-run`)")
     parser.add_argument("--from-tick", type=int, help="start from the checkpoint at this tick")
+
+
+def _sim_bake(args: argparse.Namespace) -> Result:
+    import json
+
+    from fraktal import simrun
+
+    try:
+        record = simrun.load_run(args.run)
+        meta = record["meta"]
+        traffic = agents.TrafficConfig(**record["config"]["traffic"])
+        roads, bounds, _side = agents.tile_roads(
+            args.world, (meta["center"][0], meta["center"][1]), meta["size_m"]
+        )
+        graph = agents.build_graph(roads, bounds, traffic)
+        crossings = _sim_crossings(args.world, roads, bounds)
+        cars, people = simrun.bake(
+            graph, args.run, args.fps, crossings, args.start_s, args.duration_s
+        )
+        args.out.mkdir(parents=True, exist_ok=True)
+        files = ["agents.json"]
+        (args.out / "agents.json").write_text(
+            json.dumps({**cars.as_dict(), "car_style": args.car_style}) + "\n"
+        )
+        if people.ids:
+            (args.out / "people.json").write_text(json.dumps(people.as_dict()) + "\n")
+            files.append("people.json")
+    except (OSError, ValueError, KeyError) as err:
+        raise CliError(ExitCode.FAILURE, "sim_bake_failed", str(err)) from err
+    info = {"out": str(args.out), "files": files, "frames": len(cars.t), "fps": args.fps,
+            "cars": len(cars.ids), "people": len(people.ids)}  # fmt: skip
+    return Result(info, f"wrote {', '.join(files)}: {info['frames']} frames at {args.fps:g} fps")
+
+
+def _sim_bake_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("world", type=Path, help="the world directory the run was made on")
+    parser.add_argument("run", type=Path, help="a run directory (from `sim-run` or `sim-serve`)")
+    parser.add_argument("--out", type=Path, required=True, help="directory for the track files")
+    parser.add_argument("--fps", type=float, default=12.0, help="frames a second (default 12)")
+    parser.add_argument("--start-s", type=float, default=0.0, help="start of the window, seconds")
+    parser.add_argument(
+        "--duration-s", type=float, help="length of the window (default: to the end)"
+    )
+    parser.add_argument("--car-style", choices=["boxes", "mesh"], default="boxes")
 
 
 def _demo(args: argparse.Namespace) -> Result:
@@ -1041,6 +1086,12 @@ def _render3d_args(parser: argparse.ArgumentParser) -> None:
         "--flow", action="store_true", help="optical flow per frame (implies --depth)"
     )
     parser.add_argument("--traffic", action="store_true", help="moving cars, with tracks.json")
+    parser.add_argument(
+        "--baked",
+        type=Path,
+        help="with --traffic: draw this baked run (`sim-bake --fps` the render's fps) "
+        "instead of simulating",
+    )
     parser.add_argument("--cars-per-km", type=float, default=6.0, help="with --traffic")
     parser.add_argument(
         "--car-meshes", action="store_true", help="with --traffic: CC0 car models, not boxes"
@@ -1458,6 +1509,7 @@ ARGS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "sim-run": _sim_run_args,
     "sim-serve": _sim_serve_args,
     "sim-replay": _sim_replay_args,
+    "sim-bake": _sim_bake_args,
     "demo": _demo_args,
     "scene": _scene_args,
     "review": _review_args,
@@ -1485,6 +1537,7 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "sim-run": ("Run the stepped car simulation and write a run directory", _sim_run),
     "sim-serve": ("Serve a live simulation session over WebSocket", _sim_serve),
     "sim-replay": ("Replay a run from its logs and check its hash", _sim_replay),
+    "sim-bake": ("Bake a run to renderer track files (agents.json, people.json)", _sim_bake),
     "demo": ("Write a one-file browser demo you can drive around in", _demo),
     "scene": ("Export a tile for the Godot viewer (no Blender)", _scene),
     "review": ("Real-versus-synthetic review sheets (eval only)", _review),
