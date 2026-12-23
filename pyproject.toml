@@ -41,8 +41,9 @@ report = [
     "pillow>=10",
     "reportlab>=4.2",
 ]
-sim = [  # `fraktal sim-serve`: a live session over WebSocket (BSD-3-Clause)
-    "websockets>=14",
+sim = [  # `fraktal sim-serve` (a live session over WebSocket) and `sim-scenario` (YAML files)
+    "websockets>=14",  # BSD-3-Clause
+    "pyyaml>=6",  # MIT
 ]
 
 [build-system]
@@ -73,7 +74,7 @@ files = ["src", "tests"]
 exclude = ["src/fraktal/blender_scene\\.py"]  # runs inside Blender; bpy has no stubs
 
 [[tool.mypy.overrides]]
-module = ["geopandas.*", "pyarrow.*", "shapely.*", "pandas.*", "rasterio.*", "torch.*", "matplotlib.*", "reportlab.*", "PIL.*", "trimesh.*", "transformers.*", "scipy.*"]
+module = ["geopandas.*", "pyarrow.*", "shapely.*", "pandas.*", "rasterio.*", "torch.*", "matplotlib.*", "reportlab.*", "PIL.*", "trimesh.*", "transformers.*", "scipy.*", "yaml.*"]
 ignore_missing_imports = true
 
 # torch 2.15's default Linux wheel is CUDA 13.2, whose runtime segfaults on WSL2 with the NVIDIA

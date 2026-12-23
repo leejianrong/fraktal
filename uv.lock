@@ -833,6 +833,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "pytest-cov" },
+    { name = "pyyaml" },
     { name = "ruff" },
     { name = "websockets" },
 ]
@@ -850,6 +851,7 @@ seg = [
     { name = "transformers" },
 ]
 sim = [
+    { name = "pyyaml" },
     { name = "websockets" },
 ]
 train = [
@@ -872,6 +874,7 @@ dev = [
     { name = "mypy", specifier = ">=1.11" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-cov", specifier = ">=5" },
+    { name = "pyyaml", specifier = ">=6" },
     { name = "ruff", specifier = ">=0.6" },
     { name = "websockets", specifier = ">=14" },
 ]
@@ -887,7 +890,10 @@ seg = [
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu130" },
     { name = "transformers", specifier = ">=4.50" },
 ]
-sim = [{ name = "websockets", specifier = ">=14" }]
+sim = [
+    { name = "pyyaml", specifier = ">=6" },
+    { name = "websockets", specifier = ">=14" },
+]
 train = [
     { name = "torch", marker = "sys_platform != 'linux'", specifier = ">=2.14.1" },
     { name = "torch", marker = "sys_platform == 'linux'", specifier = ">=2.14.1", index = "https://download.pytorch.org/whl/cu130" },

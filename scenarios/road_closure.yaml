@@ -1,0 +1,13 @@
+# The road nearest the middle of the tile is shut for a minute. Run it, then run it again with the
+# `events:` list emptied: the closed run has more cars stopped at once and more car-seconds lost.
+#   fraktal sim-scenario WORLD scenarios/road_closure.yaml --out /tmp/closure
+scenario: road_closure_v1
+description: One road closed for 60 s in moderate traffic.
+duration_s: 120
+seed: 3
+world: {size_m: 500}
+traffic: {cars_per_km: 40}
+people: {per_km: 20}
+events:
+  - {at_s: 20, kind: road_closure, for_s: 60}
+metrics: [mean_speed, stopped_car_seconds, max_stopped_cars, crossings_completed]
