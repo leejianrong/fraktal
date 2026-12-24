@@ -305,7 +305,8 @@ func _material(name: String, assets_dir: String, tint_override: Array = []) -> S
 	if spec.has("image"):
 		var path: String = assets_dir.path_join(spec["image"])
 		if not _textures.has(path):
-			var img := Image.load_from_file(path)
+			# In an export the pack holds the imported texture, not the raw file.
+			var img: Image = (load(path) as Texture2D).get_image() if path.begins_with("res://") else Image.load_from_file(path)
 			img.generate_mipmaps()
 			_textures[path] = ImageTexture.create_from_image(img)
 		mat.albedo_texture = _textures[path]

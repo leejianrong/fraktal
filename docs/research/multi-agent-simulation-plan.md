@@ -526,6 +526,17 @@ create the project (`POST /api/v1/projects {"id": "fraktal"}`), run `fraktal sim
 scenario, and have a coding agent answer the parked calls (`semula pending`, `semula answer`). Then
 switch the project to replay.
 
+## Status after FRK-203 (2026-12-24): the viewer runs in a browser
+
+`scripts/godot/export_web.py` exports the Godot viewer with one tile packed in; `?live=ws://...` points
+it at a `sim-serve` (details and the measurements in `godot/README.md`, section 3c). A Firefox run
+through `scripts/godot/web_probe.mjs` (and `tests/integration/test_godot_web.py`) shows 13 people and 8
+cars moving from a local sim, 57 fps with software GL, and the avatar's commands acknowledged every tick;
+Chromium works too but only reached 1 fps on this GPU-less box, so its frame rate is unmeasured.
+Download size is the main cost for the hosted demo (about 10 MB wasm gzipped plus the tile pack):
+FRK-204 should serve the tile from a file next to the page and use Brotli or gzip. Open: a real-GPU
+frame rate, a bigger tile, and mobile browsers.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
