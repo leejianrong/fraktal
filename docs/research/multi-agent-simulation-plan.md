@@ -537,6 +537,32 @@ Download size is the main cost for the hosted demo (about 10 MB wasm gzipped plu
 FRK-204 should serve the tile from a file next to the page and use Brotli or gzip. Open: a real-GPU
 frame rate, a bigger tile, and mobile browsers.
 
+## Status after FRK-204, local part (2026-12-24): the session gateway
+
+`fraktal sim-host WORLD` (`fraktal.simhost`) is the hosted demo's backend: one WebSocket port, one
+`sim-serve` child process per visitor, relayed both ways. Nothing is deployed and nothing is spent;
+the box, its monthly cost and the production deploy wait for Jian (needs-human on the card).
+
+- **Cap**: `--capacity` (default 10). The place is counted before the child starts, so a rush cannot
+  overshoot it. The visitor past it gets `{"refused": "busy", "capacity", "retry_after_s"}` and close
+  code 1013 (try again later); nothing is started.
+- **Reaping**: a session ends when the visitor leaves, after `--idle-s` (default 30) without a
+  message from them, or after `--session-s` (default 900). The visitor is told (`{"closing": ...}`),
+  the child is stopped and its run directory removed. The viewer sends `{"kind": "ping"}` every 5 s
+  (`sim-serve` answers `{"pong": tick}`), so a watcher who sends nothing else is not dropped.
+- **Failure**: a child that exits or never listens ends that session (`child_exited`), not the host.
+- **Measured here** (16 threads, 31 GB, 300 to 400 m tile, 25 cars/km, 40 people/km): ten concurrent
+  visitors each received 10.07 frames a second, started in 1.1 to 1.5 s, the eleventh was refused, and
+  an idle one was closed at 20.9 s with `--idle-s 20`. The box has headroom, so a smaller machine may
+  hold fewer; measure there before fixing the cap.
+- **Models**: replay-only is a property of the scenario the child runs (a recorded `decisions.jsonl`
+  or semula in replay mode); the gateway has none and no auth: put TLS and any access control in a
+  reverse proxy. The children currently run the plain traffic and people sim; wiring a recorded
+  scenario into them is the remaining step before a public demo.
+- **Still open for FRK-204**: the box and cost, the deploy (static client plus this gateway behind TLS),
+  a scenario-driven child with recorded model agents, and log rotation of the per-session run dirs
+  (they are deleted at the end of a session already).
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense

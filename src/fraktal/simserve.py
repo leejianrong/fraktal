@@ -103,6 +103,8 @@ class Session:
             raw = json.loads(message)
             if not isinstance(raw, dict):
                 raise RunError("send a JSON object")
+            if raw.get("kind") == "ping":  # a viewer that sends nothing else says it is still there
+                return {"pong": self.world.tick}
             if str(raw.get("kind", "")).startswith("avatar"):
                 raw.setdefault("car", AVATAR)
             raw["tick"] = self.world.tick + COMMAND_LEAD_TICKS
