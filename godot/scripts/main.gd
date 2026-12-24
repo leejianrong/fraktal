@@ -29,6 +29,7 @@ var _live_sent_tick := -1
 var _live_avatar := false
 var _live_first: Dictionary = {}
 var _live_wait := 0.0
+var _web_clock := 0.0
 var mode := "car"
 var camera: Camera3D
 var hud: Label
@@ -38,12 +39,14 @@ var _cam_ready := false
 
 
 func _ready() -> void:
-	args = _parse(OS.get_cmdline_user_args())
+	args = _web_args() if OS.has_feature("web") else _parse(OS.get_cmdline_user_args())
 	var scene_dir: String = args.get("scene", OS.get_environment("FRAKTAL_SCENE"))
 	if scene_dir == "":
 		_fail("pass --scene DIR (a directory written by `fraktal scene`)")
 		return
 	var assets: String = args.get("assets", ProjectSettings.globalize_path("res://").path_join("../assets").simplify_path())
+	if OS.has_feature("web"):
+		assets = "res://assets"
 	tile = Tile.new()
 	tile.name = "Tile"
 	add_child(tile)
@@ -82,6 +85,28 @@ func _ready() -> void:
 	_set_mode(String(args.get("mode", "car")))
 	if args.has("bench"):
 		args["autodrive"] = true
+
+
+## In a browser there is no command line: the page's query string gives the options
+## (`?live=ws://host:8765&mode=person`), and the tile and assets are packed into the export.
+func _web_args() -> Dictionary:
+	var out := {"scene": "res://tile"}
+	var query := String(JavaScriptBridge.eval("window.location.search", true)).trim_prefix("?")
+	for pair in query.split("&", false):
+		var kv := pair.split("=", true, 1)
+		out[kv[0].uri_decode()] = kv[1].uri_decode() if kv.size() > 1 else true
+	return out
+
+
+## What a test page can read: `window.fraktalStatus` (frames, acks, fps, errors), once a second.
+func _web_status() -> void:
+	if not OS.has_feature("web") or live == null:
+		return
+	var s := {"frames": live.frames, "acks": live.acks, "errors": live.errors, "open": live.is_open(),
+		"fps": Engine.get_frames_per_second(), "tick": int(live.cur.get("tick", -1)),
+		"cars": live.cur.get("cars", {}).get("x", []).size(),
+		"people": live.cur.get("people", {}).get("x", []).size()}
+	JavaScriptBridge.eval("window.fraktalStatus = %s" % JSON.stringify(s), true)
 
 
 func _parse(raw: PackedStringArray) -> Dictionary:
@@ -295,6 +320,10 @@ func _follow(weight: float) -> void:
 func _process(delta: float) -> void:
 	if live != null:
 		_live_step(delta)
+		_web_clock += delta
+		if _web_clock >= 1.0:
+			_web_clock = 0.0
+			_web_status()
 	if camera == null:
 		return
 	_follow(1.0 - exp(-6.0 * delta))

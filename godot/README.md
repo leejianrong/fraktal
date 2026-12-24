@@ -100,6 +100,32 @@ WORLD /tmp/run` reproduces it exactly. `--live-selftest` is the headless check (
 an ack for the avatar). On WSL point the viewer at the Windows host's address if the server runs
 there; the server binds to localhost unless you pass `--host`, and has no authentication.
 
+## 3c. In a browser (FRK-203, a spike)
+
+The same viewer exports to the Web (Godot's Web template, no threads, so any static file server works).
+
+```bash
+# once: the export templates for your Godot version, user-level (Godot_v4.7.2-stable_export_templates.tpz,
+# 1.3 GB, from github.com/godotengine/godot-builds; check its SHA512-SUMS.txt). Unzip templates/ into
+# ~/.local/share/godot/export_templates/4.7.2.stable/ (the web_*.zip files and version.txt are enough).
+python scripts/godot/export_web.py SCENE_DIR site/            # the tile and its materials are packed in
+python -m http.server 8080 --directory site &
+fraktal sim-serve WORLD --size-m 400 --out run --duration-s 600 --port 8765 &
+# open http://127.0.0.1:8080/index.html?live=ws://127.0.0.1:8765   (&mode=person for a walker)
+```
+
+The query string stands in for the command line (`live`, `mode`). The page publishes
+`window.fraktalStatus` (frames, acks, errors, fps, counts) once a second; `scripts/godot/web_probe.mjs`
+reads it, and `tests/integration/test_godot_web.py` runs the whole chain in Firefox.
+
+Measured on this box (no GPU, so software GL; a real GPU will do better), 400 m tile, 8 cars and 13 people:
+the export is 64 MB on disk (`index.wasm` 38 MB, 10 MB gzipped; `index.pck` 23 MB, the tile and textures),
+first frame about 9 s after load, 57 fps in Firefox, 1 fps in headless Chromium (SwiftShader), and
+the car avatar's commands are acknowledged each tick in both. Limits met so far: the pack holds imported
+textures, not raw files (`tile.gd` loads `res://` textures through `load()`); no threads, no
+server-side file access, so a tile is packed at export time. Serving the tile as a download instead,
+and a real-GPU frame rate in Chromium, are still open.
+
 ## Tests
 
 `pytest -m integration tests/integration/test_godot_live.py` starts a `sim-serve` session, connects
