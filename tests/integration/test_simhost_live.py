@@ -33,10 +33,12 @@ def test_three_visitors_run_at_10_hz_the_fourth_is_refused_and_a_quiet_one_is_re
 
     async def visitors() -> tuple[list[float], dict[str, object], dict[str, str]]:
         url = f"ws://127.0.0.1:{port}"
-        for _ in range(60):  # the host is listening once it accepts
+        for _ in range(
+            60
+        ):  # the host is listening once the port accepts (no visit: that takes a place)
             try:
-                probe = await connect(url)
-                await probe.close()
+                _, writer = await asyncio.open_connection("127.0.0.1", port)
+                writer.close()
                 break
             except OSError:
                 await asyncio.sleep(0.5)
