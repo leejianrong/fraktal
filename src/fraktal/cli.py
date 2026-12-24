@@ -659,6 +659,52 @@ def _sim_serve(args: argparse.Namespace) -> Result:
     return Result(data, f"session over after {data['ticks']} ticks: {data['sim_sha256']}")
 
 
+def _sim_host(args: argparse.Namespace) -> Result:
+    import asyncio
+
+    try:
+        from fraktal import simhost
+    except ImportError as err:  # websockets lives in the `sim` dependency group
+        raise CliError(
+            ExitCode.FAILURE, "sim_host_failed", f"{err}; install it with `uv sync --group sim`"
+        ) from err
+    extra = [
+        "--size-m", str(args.size_m), "--seed", str(args.seed),
+        "--duration-s", str(args.session_s + 60.0), "--cars-per-km", str(args.cars_per_km),
+        "--people-per-km", str(args.people_per_km), "--group-share", str(args.group_share),
+        "--group-size", str(args.group_size[0]), str(args.group_size[1]),
+        "--checkpoint-every", "6000", "--keep-every", "10",
+    ]  # fmt: skip
+    if args.center:
+        extra += ["--center", str(args.center[0]), str(args.center[1])]
+    config = simhost.HostConfig(
+        args.capacity, args.idle_s, args.session_s, retry_after_s=args.retry_after_s
+    )
+    host = simhost.Host(config, simhost.sim_serve_argv(args.world, extra))
+    try:
+        counts = asyncio.run(simhost.serve_host(host, args.host, args.port))
+    except OSError as err:
+        raise CliError(ExitCode.FAILURE, "sim_host_failed", str(err)) from err
+    return Result(counts, f"stopped: {counts['served']} served, {counts['refused']} refused")
+
+
+def _sim_host_args(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("world", type=Path, help="a world directory (from `fraktal generate`)")
+    parser.add_argument("--host", default="127.0.0.1", help="no auth: put a TLS proxy in front")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--capacity", type=int, default=10, help="sessions at once")
+    parser.add_argument("--idle-s", type=float, default=30.0, help="quiet visitors are dropped")
+    parser.add_argument("--session-s", type=float, default=900.0, help="longest session")
+    parser.add_argument("--retry-after-s", type=int, default=30, help="told to a refused visitor")
+    parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"))
+    parser.add_argument("--size-m", type=float, default=400.0)
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--cars-per-km", type=float, default=25.0)
+    parser.add_argument("--people-per-km", type=float, default=40.0)
+    parser.add_argument("--group-share", type=float, default=0.2)
+    parser.add_argument("--group-size", type=int, nargs=2, default=(2, 4), metavar=("LO", "HI"))
+
+
 def _sim_serve_args(parser: argparse.ArgumentParser) -> None:
     _sim_common_args(parser)
     parser.add_argument("--host", default="127.0.0.1", help="no auth: keep it on localhost")
@@ -1549,6 +1595,7 @@ ARGS: dict[str, Callable[[argparse.ArgumentParser], None]] = {
     "traffic": _traffic_args,
     "sim-run": _sim_run_args,
     "sim-serve": _sim_serve_args,
+    "sim-host": _sim_host_args,
     "sim-replay": _sim_replay_args,
     "sim-bake": _sim_bake_args,
     "sim-scenario": _sim_scenario_args,
@@ -1578,6 +1625,7 @@ COMMANDS: dict[str, tuple[str, Handler]] = {
     "traffic": ("Simulate cars on a tile's roads and map their paths", _traffic),
     "sim-run": ("Run the stepped car simulation and write a run directory", _sim_run),
     "sim-serve": ("Serve a live simulation session over WebSocket", _sim_serve),
+    "sim-host": ("Give each visitor a simulation process, with a cap and idle reaping", _sim_host),
     "sim-replay": ("Replay a run from its logs and check its hash", _sim_replay),
     "sim-scenario": ("Run a scenario file to a run directory and a metrics file", _sim_scenario),
     "sim-bake": ("Bake a run to renderer track files (agents.json, people.json)", _sim_bake),

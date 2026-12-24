@@ -30,6 +30,7 @@ var _live_avatar := false
 var _live_first: Dictionary = {}
 var _live_wait := 0.0
 var _web_clock := 0.0
+var _ping_clock := 0.0
 var mode := "car"
 var camera: Camera3D
 var hud: Label
@@ -324,6 +325,10 @@ func _process(delta: float) -> void:
 		if _web_clock >= 1.0:
 			_web_clock = 0.0
 			_web_status()
+		_ping_clock += delta
+		if _ping_clock >= 5.0:
+			_ping_clock = 0.0
+			live.ping()
 	if camera == null:
 		return
 	_follow(1.0 - exp(-6.0 * delta))

@@ -69,6 +69,12 @@ func send_avatar(x: float, y: float, heading: float, speed: float) -> void:
 		peer.send_text(JSON.stringify({"kind": "avatar", "x": x, "y": y, "heading": heading, "speed": clampf(speed, 0.0, 99.0)}))
 
 
+## Tells a hosted session's gateway the viewer is still there (it ends sessions that go quiet).
+func ping() -> void:
+	if is_open():
+		peer.send_text('{"kind": "ping"}')
+
+
 func send_avatar_off() -> void:
 	if is_open():
 		peer.send_text(JSON.stringify({"kind": "avatar_off"}))
@@ -83,6 +89,10 @@ func _text(text: String) -> void:
 		step_s = float(hello.get("dt", 0.1))
 	elif parsed.has("ack"):
 		acks += 1
+	elif parsed.has("pong") or parsed.has("status") or parsed.has("closing"):
+		pass
+	elif parsed.has("refused"):
+		errors.append("refused: " + str(parsed["refused"]))
 	elif parsed.has("error"):
 		errors.append(str(parsed["error"]))
 
