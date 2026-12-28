@@ -569,7 +569,7 @@ Done end to end on this machine, no paid API: a local semula 0.8.0 (`uv run semu
 repo, `SEMULA_MODE=record`, its own data directory, project `fraktal` made with `semula project create`
 and put in record mode) and `fraktal sim-scenario ... scenarios/heroes_semula.yaml` with
 `SEMULA_URL` set. The run blocks on each parked call; a Haiku subagent looped `semula pending --wait`,
-`semula show` and `semula answer --file` (the prompt is in this PR's description). Four walkers, six
+`semula show` and `semula answer --file`, told to answer one action per numbered observation, in order, as a bare JSON list, and to stop after two empty waits. Four walkers, six
 rounds, 24 decisions in six batched requests, none refused; answers were varied and plausible (waits at
 busy spots, a note, a greeting). Switching the project to replay and rerunning gave the same
 `sim_sha256` and a byte-identical `decisions.jsonl` with no agent. The recording is committed under
