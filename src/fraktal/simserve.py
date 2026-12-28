@@ -71,11 +71,13 @@ class Session:
         snapshot_every: int = 1,
         max_ticks: int | None = None,
         wait_for_client: bool = True,
+        mind: Any = None,
     ) -> None:
         if tick_s < 0 or snapshot_every < 1:
             raise ValueError("tick_s must not be negative and snapshot_every at least 1")
         self.writer, self.tick_s, self.snapshot_every = writer, tick_s, snapshot_every
         self.max_ticks, self.wait_for_client = max_ticks, wait_for_client
+        self.mind = mind  # a ``fraktal.mind.Mind``: model agents decide for some walkers
         self.clients: set[ServerConnection] = set()
         self._first_client = asyncio.Event()
         self._avatar_owner: ServerConnection | None = None  # the client driving the player's car
@@ -143,6 +145,11 @@ class Session:
             halt.cancel()
         due = time.monotonic()
         while not stop.is_set() and (self.max_ticks is None or self.world.tick < self.max_ticks):
+            if self.mind is not None:
+                # a model may be slow (a server call): off the loop, and the world is not touched
+                # meanwhile because nothing else steps it
+                for decision in await asyncio.to_thread(self.mind.issue, self.world):
+                    self.writer.schedule_decision(decision)
             self.writer.step()
             if self.world.tick % self.snapshot_every == 0 and self.clients:
                 _broadcast(self.clients, encode_snapshot(self.world))

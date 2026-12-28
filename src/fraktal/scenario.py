@@ -83,7 +83,10 @@ class MindSpec:
     blocked_s: float = 5.0
     calls_per_s: float = 2.0
     total_calls: int = 100
-    model: str = "scripted"  # or "semula" (the server is SEMULA_URL)
+    model: str = "scripted"  # "semula" (the server is SEMULA_URL) or "recorded" (a decisions file)
+    recorded: str = (
+        ""  # for "recorded": the decisions.jsonl of an earlier run, next to the scenario
+    )
     project: str = "fraktal"  # the semula project the calls and recordings belong to
     batch: int = 25  # observations per semula request (its walkers are asked on the same tick)
 
@@ -210,7 +213,7 @@ def _bad(where: str, why: str) -> Any:
 
 def _mind(raw: Any) -> MindSpec:
     d = _mapping("mind", raw, ("agents", "heroes", "period_s", "latency_s", "blocked_s", "budget",
-                               "model", "semula"))  # fmt: skip
+                               "model", "semula", "recorded"))  # fmt: skip
     if ("agents" in d) == ("heroes" in d):
         raise ScenarioError(
             "mind.agents: give agents (names) or heroes (a count), not both or neither"
@@ -234,9 +237,17 @@ def _mind(raw: Any) -> MindSpec:
         if "total_calls" in b:
             kw["total_calls"] = int(_number("mind.budget.total_calls", b["total_calls"], 0.0, 1e6))
     if "model" in d:
-        if d["model"] not in ("scripted", "semula"):
-            raise ScenarioError(f"mind.model: {d['model']!r} is not one of scripted, semula")
+        if d["model"] not in ("scripted", "semula", "recorded"):
+            raise ScenarioError(
+                f"mind.model: {d['model']!r} is not one of scripted, semula, recorded"
+            )
         kw["model"] = d["model"]
+    if "recorded" in d:
+        if not isinstance(d["recorded"], str) or not d["recorded"].strip():
+            raise ScenarioError("mind.recorded: must be a path to a decisions.jsonl")
+        kw["recorded"] = d["recorded"]
+    if kw.get("model") == "recorded" and "recorded" not in kw:
+        raise ScenarioError("mind.recorded: model recorded needs the path of a decisions.jsonl")
     if "semula" in d:
         sm = _mapping("mind.semula", d["semula"], ("project", "batch"))
         if "project" in sm:
@@ -324,7 +335,11 @@ def _parse(raw: Any) -> Scenario:
 
 
 def load(path: Path) -> Scenario:
-    return parse(path.read_text(), str(path))
+    spec = parse(path.read_text(), str(path))
+    if spec.mind is not None and spec.mind.recorded:  # relative to the scenario file
+        recorded = (path.parent / spec.mind.recorded).resolve()
+        spec = replace(spec, mind=replace(spec.mind, recorded=str(recorded)))
+    return spec
 
 
 # ---- running ---------------------------------------------------------------------------------
@@ -390,9 +405,14 @@ def build_mind(scenario: Scenario, world: Any) -> mind_mod.Mind | None:
         raise ScenarioError("mind.heroes: the world has no walker who can be asked")
     cfg = mind_mod.MindConfig(
         names, spec.period_s, max(1, round(spec.latency_s / SIM_DT)), spec.blocked_s,
-        spec.calls_per_s, spec.total_calls, stagger=spec.model != "semula",
+        spec.calls_per_s, spec.total_calls, stagger=spec.model == "scripted",
     )  # fmt: skip
     model: mind_mod.Model = mind_mod.ScriptedModel()
+    if spec.model == "recorded":
+        try:
+            model = mind_mod.RecordedModel(Path(spec.recorded).read_text())
+        except (OSError, ValueError) as err:
+            raise ScenarioError(f"mind.recorded: {spec.recorded}: {err}") from err
     if spec.model == "semula":
         model = SemulaModel(
             os.environ.get("SEMULA_URL", "http://127.0.0.1:8080"), spec.project, batch=spec.batch
