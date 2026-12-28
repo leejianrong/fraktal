@@ -1,0 +1,78 @@
+"""A recorded model-agents session plays back with no server and no agent (FRK-205, FRK-206)."""
+
+import asyncio
+import json
+import socket
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+from websockets.asyncio.client import connect
+
+from fraktal import biomes
+from fraktal.procedural import generate_world
+
+pytestmark = pytest.mark.integration
+
+ROOT = Path(__file__).resolve().parents[2]
+RECORDED_HASH = "46c2265b15d0289e789adc6fb543f1c3e7a87cdbfeb2f60a185248a183fa427d"  # its README
+
+
+def test_the_recorded_scenario_reproduces_the_recorded_run_and_a_live_session_uses_it(
+    tmp_path: Path,
+) -> None:
+    world = tmp_path / "w"
+    generate_world(world, (104.0, 1.5), 3, biomes.resolve("manila_quezon", {"size_m": 1200.0}))
+    scenario = ROOT / "scenarios/heroes_recorded.yaml"
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "fraktal", "sim-scenario", str(world), str(scenario),
+         "--out", str(tmp_path / "run"), "--json"],
+        capture_output=True, text=True, timeout=300, check=False,
+    )  # fmt: skip
+    assert done.returncode == 0, done.stderr
+    data = json.loads(done.stdout)["data"]
+    assert data["sim_sha256"] == RECORDED_HASH
+    assert data["metrics"]["model_calls"] == 24 and data["metrics"]["model_fallbacks"] == 0
+    recorded = (ROOT / "scenarios/recordings/heroes_semula/decisions.jsonl").read_text()
+    assert (tmp_path / "run/decisions.jsonl").read_text() == recorded
+
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    serve = subprocess.Popen(  # noqa: S603
+        [sys.executable, "-m", "fraktal", "sim-serve", str(world), "--scenario", str(scenario),
+         "--out", str(tmp_path / "live"), "--port", str(port), "--tick-s", "0.0"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
+    )  # fmt: skip
+
+    async def watch() -> int:
+        for _ in range(60):  # the server builds its world before it listens
+            try:
+                ws = await connect(f"ws://127.0.0.1:{port}", max_size=None)
+                break
+            except OSError:
+                await asyncio.sleep(0.5)
+        frames = 0
+        async for message in ws:
+            frames += isinstance(message, bytes)
+            if frames >= 1200:  # the scenario's whole length
+                break
+        await ws.close()
+        return frames
+
+    try:
+        asyncio.run(asyncio.wait_for(watch(), 120))
+        serve.wait(timeout=60)
+    finally:
+        if serve.poll() is None:
+            serve.terminate()
+            serve.wait(timeout=30)
+    live = tmp_path / "live"
+    assert (live / "decisions.jsonl").read_text() == recorded  # a live session, the same decisions
+    replay = subprocess.run(  # noqa: S603
+        [sys.executable, "-m", "fraktal", "sim-replay", str(world), str(live), "--json"],
+        capture_output=True, text=True, timeout=300, check=False,
+    )  # fmt: skip
+    assert replay.returncode == 0, replay.stderr
+    assert json.loads(replay.stdout)["data"]["sim_sha256"] == RECORDED_HASH
