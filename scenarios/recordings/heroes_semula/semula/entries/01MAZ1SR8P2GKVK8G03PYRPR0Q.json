@@ -1,0 +1,35 @@
+{
+  "created_at": "2026-12-28T19:24:53.399Z",
+  "id": "01MAZ1SR8P2GKVK8G03PYRPR0Q",
+  "pinned": false,
+  "request": {
+    "messages": [
+      {
+        "content": "You steer pedestrians in a city simulation. For each observation choose the next action of that person. Reply with JSON only.",
+        "role": "system"
+      },
+      {
+        "content": "Below are 4 numbered observations. Answer with a single JSON list of exactly 4 action objects, in the same order, one per observation, each one of the actions it offers.\n\n### Observation 1\nYou are person-0000, on foot, at t=60.0 s.\nPosition (35.8, 166.5) m, heading -89 deg, speed 1.4 m/s, on a footpath.\nPace preference 1.0.\nNear: person person-0009 16.8 m at -132 deg (left is positive), 0.0 m/s.\nNear: person person-0001 19.5 m at 0 deg (left is positive), 1.2 m/s.\nNear: person person-0010 23.5 m at -148 deg (left is positive), 1.4 m/s.\nYour notes: (none)\nAnswer with one JSON object: {\"action\": \"continue\"} | {\"action\": \"wait\", \"seconds\": s} | {\"action\": \"go_to\", \"x\": x, \"y\": y} | {\"action\": \"speed_pref\", \"pref\": \"slow\"|\"normal\"|\"fast\"} | {\"action\": \"say\", \"text\": t} | {\"action\": \"note\", \"text\": t}.\n\n### Observation 2\nYou are person-0001, on foot, at t=60.0 s.\nPosition (36.1, 147.0) m, heading -89 deg, speed 1.2 m/s, on a footpath.\nPace preference 1.0.\nNear: person person-0000 19.5 m at -180 deg (left is positive), 1.4 m/s.\nYour notes: (none)\nAnswer with one JSON object: {\"action\": \"continue\"} | {\"action\": \"wait\", \"seconds\": s} | {\"action\": \"go_to\", \"x\": x, \"y\": y} | {\"action\": \"speed_pref\", \"pref\": \"slow\"|\"normal\"|\"fast\"} | {\"action\": \"say\", \"text\": t} | {\"action\": \"note\", \"text\": t}.\n\n### Observation 3\nYou are person-0002, on foot, at t=60.0 s.\nPosition (103.4, 370.0) m, heading -84 deg, speed 1.7 m/s, on a footpath.\nPace preference 1.0.\nYour notes: (none)\nAnswer with one JSON object: {\"action\": \"continue\"} | {\"action\": \"wait\", \"seconds\": s} | {\"action\": \"go_to\", \"x\": x, \"y\": y} | {\"action\": \"speed_pref\", \"pref\": \"slow\"|\"normal\"|\"fast\"} | {\"action\": \"say\", \"text\": t} | {\"action\": \"note\", \"text\": t}.\n\n### Observation 4\nYou are person-0003, on foot, at t=60.0 s.\nPosition (34.4, 268.6) m, heading 91 deg, speed 1.1 m/s, on a footpath.\nPace preference 0.7.\nNear: car car-0008 25.9 m at 8 deg (left is positive), 6.5 m/s.\nYour notes: (none)\nAnswer with one JSON object: {\"action\": \"continue\"} | {\"action\": \"wait\", \"seconds\": s} | {\"action\": \"go_to\", \"x\": x, \"y\": y} | {\"action\": \"speed_pref\", \"pref\": \"slow\"|\"normal\"|\"fast\"} | {\"action\": \"say\", \"text\": t} | {\"action\": \"note\", \"text\": t}.\n",
+        "role": "user"
+      }
+    ],
+    "params": {
+      "model": "semula",
+      "temperature": 0
+    },
+    "tools": []
+  },
+  "responses": [
+    {
+      "finish_reason": "stop",
+      "message": {
+        "content": "[{\"action\": \"continue\"}, {\"action\": \"continue\"}, {\"action\": \"note\", \"text\": \"Footpath clear ahead\"}, {\"action\": \"continue\"}]",
+        "role": "assistant"
+      },
+      "usage": null
+    }
+  ],
+  "selection": "first",
+  "updated_at": "2026-12-28T19:24:53.399Z",
+  "version": 1
+}
