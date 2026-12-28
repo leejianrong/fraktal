@@ -92,6 +92,11 @@ func _ready() -> void:
 ## (`?live=ws://host:8765&mode=person`), and the tile and assets are packed into the export.
 func _web_args() -> Dictionary:
 	var out := {"scene": "res://tile"}
+	# Served from a host with the gateway behind /ws (deploy/nginx.conf): connect there by default.
+	var host := String(JavaScriptBridge.eval("window.location.host", true))
+	var secure := String(JavaScriptBridge.eval("window.location.protocol", true)) == "https:"
+	if host != "":
+		out["live"] = ("wss://" if secure else "ws://") + host + "/ws"
 	var query := String(JavaScriptBridge.eval("window.location.search", true)).trim_prefix("?")
 	for pair in query.split("&", false):
 		var kv := pair.split("=", true, 1)

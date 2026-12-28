@@ -1,0 +1,96 @@
+# The hosted demo on k3s: one pod with the viewer's web server and the simulation gateway.
+# Edit the image names, the host and (if you use cert-manager) the issuer, then:
+#   kubectl apply -f deploy/k8s/fraktal-demo.yaml
+# Nothing in here is applied by the repo's tooling.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: fraktal-demo
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fraktal-demo
+  namespace: fraktal-demo
+  labels: {app: fraktal-demo}
+spec:
+  replicas: 1          # sessions are processes of this pod: scale by raising limits, or run more pods
+  strategy: {type: Recreate}   # a rollout ends live sessions either way; do not run two on one node
+  selector:
+    matchLabels: {app: fraktal-demo}
+  template:
+    metadata:
+      labels: {app: fraktal-demo}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sim
+          image: fraktal-sim:dev            # EDIT: your registry or an imported local image
+          imagePullPolicy: IfNotPresent
+          args: ["--capacity", "10", "--idle-s", "30", "--session-s", "900"]
+          ports: [{name: ws, containerPort: 8765}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: false   # each session writes a run directory under /tmp
+            capabilities: {drop: ["ALL"]}
+          resources:
+            # measured: a session is about 280 MB and 16 % of a core; ten at 10 Hz took 2.8 GB, 1.6 cores
+            requests: {cpu: "2", memory: 3Gi}
+            limits: {cpu: "4", memory: 4Gi}
+          readinessProbe:
+            tcpSocket: {port: 8765}
+            initialDelaySeconds: 3
+            periodSeconds: 10
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+        - name: web
+          image: fraktal-web:dev            # EDIT
+          imagePullPolicy: IfNotPresent
+          ports: [{name: http, containerPort: 8080}]
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {cpu: "1", memory: 256Mi}
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+            periodSeconds: 10
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 2Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fraktal-demo
+  namespace: fraktal-demo
+spec:
+  selector: {app: fraktal-demo}
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: fraktal-demo
+  namespace: fraktal-demo
+  annotations:
+    # k3s ships Traefik; it upgrades WebSocket connections without extra settings.
+    # cert-manager (if installed): uncomment and name your issuer.
+    # cert-manager.io/cluster-issuer: letsencrypt
+    traefik.ingress.kubernetes.io/router.entrypoints: websecure
+spec:
+  rules:
+    - host: demo.example.invalid          # EDIT
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: {service: {name: fraktal-demo, port: {name: http}}}
+  tls:
+    - hosts: [demo.example.invalid]       # EDIT
+      secretName: fraktal-demo-tls

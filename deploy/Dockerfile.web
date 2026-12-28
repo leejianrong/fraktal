@@ -1,0 +1,6 @@
+# The static viewer (Godot web export) and the WebSocket proxy to the gateway.
+# Build from the repo root after `deploy/build.sh export` has written deploy/site/.
+FROM docker.io/library/nginx:1.27-alpine
+COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
+COPY deploy/site /usr/share/nginx/html
+EXPOSE 8080
