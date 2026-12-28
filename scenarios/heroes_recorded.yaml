@@ -3,7 +3,7 @@
 # reproduces that run exactly (sim_sha256 in recordings/heroes_semula/README.md). Served to visitors
 # with `fraktal sim-host WORLD --scenario scenarios/heroes_recorded.yaml`, the same actions arrive at
 # the same ticks whatever the visitor does; each is still checked against the visitor's own world.
-scenario: heroes_semula_v1  # the recording was made under this name, so the run records are alike
+scenario: heroes_recorded_v1
 description: Four walkers decided by recorded model answers.
 duration_s: 120
 seed: 7

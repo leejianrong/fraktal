@@ -596,6 +596,15 @@ The Haiku subagent answered all six calls and handed back three points, recorded
   observation (the road ahead, kerb and crossing distance, the goal's direction) would give a model
   more to decide on; that is a design step for the economy and places work, not a fix.
 
+## Open question from CI on FRK-206: hashes across machines
+
+The recorded scenario gave `sim_sha256` 46c2265b... on the machine that recorded it and a different value
+on CI's runner for the same scenario file, recording and code. Replay on one machine matches (and
+that is what the replay tests assert). Whether the difference is in world generation or in the
+numeric kernels (CPU, library versions, fused multiply-add) is not known. ADR-0003 promises
+determinism for one environment; bit-identical worlds across machines is a stronger claim than any test
+makes today. A card is open to find out which stage differs before a dataset or demo relies on it.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
