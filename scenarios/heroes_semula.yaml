@@ -1,0 +1,19 @@
+# Four walkers whose next action a model chooses, answered through semula (see docs/research/
+# multi-agent-simulation-plan.md, "Status after FRK-202"). Record once with a coding agent
+# answering the parked calls, then replay with no agent:
+#   SEMULA_URL=http://127.0.0.1:8080 fraktal sim-scenario WORLD scenarios/heroes_semula.yaml --out RUN
+# The semula project "fraktal" must exist, in record mode the first time and replay mode after.
+scenario: heroes_semula_v1
+description: Four walkers decided by a model through semula, asked together so the calls batch.
+duration_s: 120
+seed: 7
+world: {size_m: 400}
+traffic: {cars_per_km: 30}
+people: {per_km: 40}
+mind:
+  heroes: 4
+  period_s: 20
+  budget: {calls_per_s: 10, total_calls: 40}
+  model: semula
+  semula: {project: fraktal, batch: 25}
+metrics: [mean_speed, crossings_completed, model_calls, model_fallbacks]
