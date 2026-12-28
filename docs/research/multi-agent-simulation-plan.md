@@ -563,6 +563,23 @@ the box, its monthly cost and the production deploy wait for Jian (needs-human o
   a scenario-driven child with recorded model agents, and log rotation of the per-session run dirs
   (they are deleted at the end of a session already).
 
+## Status after FRK-205 (2026-12-28): a real semula record session
+
+Done end to end on this machine, no paid API: a local semula 0.8.0 (`uv run semula serve` in the semula
+repo, `SEMULA_MODE=record`, its own data directory, project `fraktal` made with `semula project create`
+and put in record mode) and `fraktal sim-scenario ... scenarios/heroes_semula.yaml` with
+`SEMULA_URL` set. The run blocks on each parked call; a Haiku subagent looped `semula pending --wait`,
+`semula show` and `semula answer --file` (the prompt is in this PR's description). Four walkers, six
+rounds, 24 decisions in six batched requests, none refused; answers were varied and plausible (waits at
+busy spots, a note, a greeting). Switching the project to replay and rerunning gave the same
+`sim_sha256` and a byte-identical `decisions.jsonl` with no agent. The recording is committed under
+`scenarios/recordings/heroes_semula/` with its semula export.
+
+What the session taught: the answerer needs the full prompt format only (no extra hints); the batch
+answer format (a JSON list in order) was followed without mistakes; the sim blocks while it waits, so a
+record run is paced by the answerer (about a minute for this scenario). The `go_to` action was not
+used by the agent in this run, so its fallback path against a model answer is only covered by tests.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
