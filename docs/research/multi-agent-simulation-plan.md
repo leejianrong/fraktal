@@ -580,6 +580,22 @@ answer format (a JSON list in order) was followed without mistakes; the sim bloc
 record run is paced by the answerer (about a minute for this scenario). The `go_to` action was not
 used by the agent in this run, so its fallback path against a model answer is only covered by tests.
 
+## Findings from the FRK-205 answerer's report (2026-12-28)
+
+The Haiku subagent answered all six calls and handed back three points, recorded here so they are not lost:
+
+- `semula answer --file` rejected a valid JSON list ("The message needs content or tool_calls"); `answer
+  --text '<json list>'` worked every time. Use `--text` for a batch answer. Worth a look in semula
+  (does `--file` expect a whole message body?); not changed here.
+- A batch prompt says "a single JSON list" at the top but every observation ends with "Answer with one
+  JSON object". The agent followed the top. Dropping the repeated per-observation instruction in
+  `batch_prompt` would remove the mixed signal, but it changes the prompt text and so invalidates the
+  committed semula export for `heroes_semula` (the recorded-model path, keyed by walker and tick, is
+  unaffected). Do it together with the next re-recording.
+- Observations often list few or no neighbours, so a choice rests on little context. A richer
+  observation (the road ahead, kerb and crossing distance, the goal's direction) would give a model
+  more to decide on; that is a design step for the economy and places work, not a fix.
+
 ## Risks
 
 - **Procedural road networks are sparse and simple** (moving-agents-plan); mass behaviour needs dense
