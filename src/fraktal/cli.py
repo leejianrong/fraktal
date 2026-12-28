@@ -633,24 +633,55 @@ def _sim_run(args: argparse.Namespace) -> Result:
     )
 
 
+def _scenario_setup(
+    world: Path, spec: Any, center: Any = None
+) -> tuple[Any, list[Any], Any, dict[str, Any]]:
+    """``_sim_setup`` for what a scenario file says: its tile, traffic, people and length."""
+    if center is None:
+        center = spec.center or json.loads((world / "world.json").read_text())["center_lonlat"]
+    return _sim_setup(
+        argparse.Namespace(
+            world=world, center=center, size_m=spec.size_m, cars_per_km=spec.cars_per_km,
+            drive_side=None, duration_s=spec.duration_s, people_per_km=spec.people_per_km,
+            group_share=spec.group_share, group_size=spec.group_size,
+        )
+    )  # fmt: skip
+
+
 def _sim_serve(args: argparse.Namespace) -> Result:
     import asyncio
 
     try:
-        from fraktal import simrun, simserve
+        from fraktal import sim, simrun, simserve
     except ImportError as err:  # websockets lives in the `sim` dependency group
         raise CliError(
             ExitCode.FAILURE, "sim_serve_failed", f"{err}; install it with `uv sync --group sim`"
         ) from err
     try:
-        graph, crossings, config, meta = _sim_setup(args)
+        spec = None
+        mind = None
+        if args.scenario:  # its tile, traffic, people, seed and events replace the flags
+            from fraktal import scenario as scenarios
+
+            spec = scenarios.load(args.scenario)
+            graph, crossings, config, meta = _scenario_setup(args.world, spec, args.center)
+            args.seed, args.duration_s = spec.seed, spec.duration_s
+            probe = sim.World(graph, spec.seed, config, crossings)
+            planned = scenarios.commands(spec, probe)
+            mind = scenarios.build_mind(spec, probe)
+            meta = {**meta, "scenario": spec.name, "scenario_sha256": spec.sha256}
+        else:
+            graph, crossings, config, meta = _sim_setup(args)
         writer = simrun.RunWriter(
             graph, args.seed, config, args.out, crossings,
             checkpoint_every=args.checkpoint_every, keep_every=args.keep_every, meta=meta,
         )  # fmt: skip
+        if spec is not None:
+            for command in planned:
+                writer.schedule(command)
         session = simserve.Session(
             writer, tick_s=args.tick_s, max_ticks=int(round(args.duration_s / agents.SIM_DT)),
-            wait_for_client=not args.no_wait,
+            wait_for_client=not args.no_wait, mind=mind,
         )  # fmt: skip
         record = asyncio.run(simserve.serve_session(session, args.host, args.port))
     except (OSError, ValueError) as err:
@@ -677,6 +708,11 @@ def _sim_host(args: argparse.Namespace) -> Result:
     ]  # fmt: skip
     if args.center:
         extra += ["--center", str(args.center[0]), str(args.center[1])]
+    if args.scenario:  # the scenario's world, events and recorded model agents, for every visitor
+        extra = ["--scenario", str(args.scenario.resolve()), "--checkpoint-every", "6000",
+                 "--keep-every", "10"]  # fmt: skip
+        if args.center:
+            extra += ["--center", str(args.center[0]), str(args.center[1])]
     config = simhost.HostConfig(
         args.capacity, args.idle_s, args.session_s, retry_after_s=args.retry_after_s
     )
@@ -696,6 +732,9 @@ def _sim_host_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--idle-s", type=float, default=30.0, help="quiet visitors are dropped")
     parser.add_argument("--session-s", type=float, default=900.0, help="longest session")
     parser.add_argument("--retry-after-s", type=int, default=30, help="told to a refused visitor")
+    parser.add_argument(
+        "--scenario", type=Path, help="every visitor runs this scenario (use `recorded` agents)"
+    )
     parser.add_argument("--center", type=float, nargs=2, metavar=("LON", "LAT"))
     parser.add_argument("--size-m", type=float, default=400.0)
     parser.add_argument("--seed", type=int, default=0)
@@ -711,6 +750,9 @@ def _sim_serve_args(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--tick-s", type=float, default=agents.SIM_DT, help="real seconds a tick")
     parser.add_argument("--no-wait", action="store_true", help="step before any client connects")
+    parser.add_argument(
+        "--scenario", type=Path, help="a scenario YAML: its world, events and agents replace flags"
+    )
 
 
 def _sim_common_args(parser: argparse.ArgumentParser) -> None:
@@ -768,23 +810,12 @@ def _sim_replay_args(parser: argparse.ArgumentParser) -> None:
 
 
 def _sim_scenario(args: argparse.Namespace) -> Result:
-    import json
 
     from fraktal import scenario as scenarios
 
     try:
         spec = scenarios.load(args.scenario)
-        if args.world_center is None and spec.center is None:
-            center = json.loads((args.world / "world.json").read_text())["center_lonlat"]
-        else:
-            center = args.world_center or spec.center
-        graph, crossings, config, meta = _sim_setup(
-            argparse.Namespace(
-                world=args.world, center=center, size_m=spec.size_m, cars_per_km=spec.cars_per_km,
-                drive_side=None, duration_s=spec.duration_s, people_per_km=spec.people_per_km,
-                group_share=spec.group_share, group_size=spec.group_size,
-            )
-        )  # fmt: skip
+        graph, crossings, config, meta = _scenario_setup(args.world, spec, args.world_center)
         done = scenarios.run(spec, graph, config, args.out, crossings, meta)
     except (OSError, ValueError, KeyError) as err:
         raise CliError(ExitCode.FAILURE, "sim_scenario_failed", str(err)) from err

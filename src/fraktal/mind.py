@@ -282,6 +282,38 @@ class Model(Protocol):  # a model may also have ``decide_batch`` (``BatchModel``
         """Answer ``prompt`` (the rendering of ``obs``) with a JSON action, as text."""
 
 
+class NotRecorded(RuntimeError):
+    """A ``RecordedModel`` has no decision for this walker at this tick."""
+
+
+class RecordedModel:
+    """Plays a recorded run's decisions back, by walker and tick, whatever the observation is.
+
+    The model of a hosted demo: no server and no agent, and a visitor who changes the world (an
+    avatar in the way) does not make a prompt miss, as it would in semula's replay. It answers with
+    the recorded raw answer, so what the checks refuse then they refuse again. The run it was
+    recorded from reproduces exactly; any other run gets the same actions at the same ticks, each
+    still validated against its own world.
+    """
+
+    def __init__(self, decisions_jsonl: str) -> None:
+        self.by_key: dict[tuple[str, int], str] = {}
+        for line in decisions_jsonl.splitlines():
+            if line.strip():
+                d = Decision.from_dict(json.loads(line))
+                self.by_key[(d.agent, d.tick)] = d.raw or json.dumps(d.action.as_dict())
+        self.calls = 0
+
+    def decide(self, obs: dict[str, Any], prompt: str) -> str:
+        self.calls += 1
+        try:
+            return self.by_key[(str(obs["agent"]), int(obs["tick"]))]
+        except KeyError:
+            raise NotRecorded(
+                f"no recorded decision for {obs['agent']} at tick {obs['tick']}"
+            ) from None
+
+
 class BatchModel(Protocol):
     """A model that can answer many observations in one request (``SemulaModel``)."""
 
@@ -420,6 +452,6 @@ class Mind:
 
 __all__ = [
     "ACTIONS", "Action", "ActionError", "BatchModel", "Decision", "Mind", "MindConfig", "Model",
-    "ScriptedModel",
+    "NotRecorded", "RecordedModel", "ScriptedModel",
     "apply_action", "check_action", "default_policy", "observe", "parse_action", "render",
 ]  # fmt: skip

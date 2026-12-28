@@ -1,0 +1,19 @@
+# The same four walkers as heroes_semula.yaml, decided by the recorded answers of that session
+# (a Haiku agent, through semula) played back from a file: no semula, no agent, no cost. It
+# reproduces that run exactly (sim_sha256 in recordings/heroes_semula/README.md). Served to visitors
+# with `fraktal sim-host WORLD --scenario scenarios/heroes_recorded.yaml`, the same actions arrive at
+# the same ticks whatever the visitor does; each is still checked against the visitor's own world.
+scenario: heroes_semula_v1  # the recording was made under this name, so the run records are alike
+description: Four walkers decided by recorded model answers.
+duration_s: 120
+seed: 7
+world: {size_m: 400}
+traffic: {cars_per_km: 30}
+people: {per_km: 40}
+mind:
+  heroes: 4
+  period_s: 20
+  budget: {calls_per_s: 10, total_calls: 40}
+  model: recorded
+  recorded: recordings/heroes_semula/decisions.jsonl
+metrics: [mean_speed, crossings_completed, model_calls, model_fallbacks]

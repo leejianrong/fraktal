@@ -268,3 +268,20 @@ def test_a_group_goal_event_changes_the_run(tmp_path: Path) -> None:
     assert goal["kind"] == "group_goal" and goal["group"] == "group-0000"
     world = sim.World(GRAPH, base.seed, config, [ZEBRA])
     assert world.check_goal_point("group-0000", goal["x"], goal["y"]) >= 0  # a corner it can reach
+
+
+def test_a_recorded_scenario_needs_its_file_and_reads_it_next_to_the_scenario(
+    tmp_path: Path,
+) -> None:
+    from fraktal import scenario
+
+    with pytest.raises(scenario.ScenarioError, match="mind.recorded"):
+        scenario.parse("scenario: x\nmind: {heroes: 2, model: recorded}\n")
+    (tmp_path / "rec").mkdir()
+    (tmp_path / "rec" / "decisions.jsonl").write_text("")
+    (tmp_path / "s.yaml").write_text(
+        "scenario: x\nmind: {heroes: 2, model: recorded, recorded: rec/decisions.jsonl}\n"
+    )
+    spec = scenario.load(tmp_path / "s.yaml")
+    assert spec.mind is not None
+    assert spec.mind.recorded == str((tmp_path / "rec" / "decisions.jsonl").resolve())

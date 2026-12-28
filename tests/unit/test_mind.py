@@ -312,3 +312,40 @@ metrics: [mean_speed, model_calls, model_fallbacks]
     with pytest.raises(scenario.ScenarioError, match=r"mind\.agents\[0\]: .* follows a leader"):
         scenario.run(shy, GRAPH, shy.config(), tmp_path / "s", [ZEBRA])
     assert not (tmp_path / "g").exists() and not (tmp_path / "s").exists()
+
+
+def test_a_recorded_model_plays_decisions_back_by_walker_and_tick(tmp_path: Path) -> None:
+    w = _world()
+    cfg = mind.MindConfig(tuple(_alone(w, 3)), period_s=3.0, latency_ticks=5, total_calls=500,
+                          calls_per_s=5.0)  # fmt: skip
+    record, _, out = _run_with(tmp_path, _habits, cfg)
+    text = (out / "decisions.jsonl").read_text()
+    # the same run, answered from the file alone: the same hash
+    again = tmp_path / "again"
+    writer = simrun.RunWriter(GRAPH, 4, CONFIG, again, [ZEBRA], checkpoint_every=300)
+    m = mind.Mind(cfg, mind.RecordedModel(text))
+    try:
+        for _ in range(900):
+            for d in m.issue(writer.world):
+                writer.schedule_decision(d)
+            writer.step()
+        second = writer.finish()
+    finally:
+        writer.close()
+    assert second["sim_sha256"] == record["sim_sha256"]
+    assert (again / "decisions.jsonl").read_text() == text
+    assert m.fallbacks > 0  # the refused answers were refused again, for the same reasons
+    # another world (an avatar in it) still gets the recorded actions at the recorded ticks
+    other = _world()
+    other.set_avatar(300.0, 250.0, 0.0, 0.0)
+    m2 = mind.Mind(cfg, mind.RecordedModel(text))
+    got = [d for _ in range(100) for d in _tick(m2, other)]
+    assert got and all(d.agent in cfg.agents for d in got)
+    # a walker or tick with nothing recorded is "no answer", not a guess
+    lone = mind.RecordedModel("")
+    with pytest.raises(mind.NotRecorded, match="no recorded decision"):
+        lone.decide({"agent": "person-0000", "tick": 0}, "")
+    quiet = mind.Mind(cfg, lone)
+    first = quiet.issue(_world())
+    assert first and all(d.fallback.startswith("no answer: no recorded") for d in first)
+    assert {d.action.kind for d in first} == {"continue"}
