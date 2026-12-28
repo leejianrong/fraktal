@@ -19,5 +19,7 @@ SEMULA_URL=http://127.0.0.1:18081 uv run semula import scenarios/recordings/hero
 SEMULA_URL=http://127.0.0.1:18081 uv run fraktal sim-scenario WORLD scenarios/heroes_semula.yaml --out RUN
 ```
 
-The hash must equal the one above. (Checked on the day: record, then replay with the project in replay
+The hash equals the one above on the machine that recorded it. CI's machine produced a different
+one for the same scenario (see the plan doc), so treat the hash as a within-machine check; the
+`decisions.jsonl` actions are what carry over. (Checked on the day: record, then replay with the project in replay
 mode, gave the same hash and a byte-identical `decisions.jsonl`.)
