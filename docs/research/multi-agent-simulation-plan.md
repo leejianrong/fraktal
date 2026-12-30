@@ -596,14 +596,24 @@ The Haiku subagent answered all six calls and handed back three points, recorded
   observation (the road ahead, kerb and crossing distance, the goal's direction) would give a model
   more to decide on; that is a design step for the economy and places work, not a fix.
 
-## Open question from CI on FRK-206: hashes across machines
+## Resolved (FRK-209): hashes across machines
 
-The recorded scenario gave `sim_sha256` 46c2265b... on the machine that recorded it and a different value
-on CI's runner for the same scenario file, recording and code. Replay on one machine matches (and
-that is what the replay tests assert). Whether the difference is in world generation or in the
-numeric kernels (CPU, library versions, fused multiply-add) is not known. ADR-0003 promises
-determinism for one environment; bit-identical worlds across machines is a stronger claim than any test
-makes today. A card is open to find out which stage differs before a dataset or demo relies on it.
+The recorded scenario gave a different `sim_sha256` on CI than on the machine that recorded it. Hashing
+each stage on both machines showed the world files, the road graph and the crossings were bit-identical
+and the first difference was car speed at tick 8. Cause: the C library. CI had glibc 2.43 and the dev
+machine 2.39, and `hypot` and `arctan2` differ in the last bit between them (`sin`, `cos`, `**` and
+`sqrt` did not, over 200k random inputs). It is not the CPU (a generic numba CPU target changed nothing),
+numba, or fused multiply-add. The car kernel's conflict test calls `hypot`, so one ulp became a
+different speed, then a different hash.
+
+Fix: `kernels/detmath.py` computes `hypot` as `sqrt(x*x + y*y)` and `atan2` with a Cephes rational
+polynomial, using only `+ - * /` and `sqrt`, which IEEE 754 rounds exactly. Every call in the sim path
+(cars, walking, routes, observations, avatar paths) uses it. After the change all 1,200 ticks agree
+between the two machines, array by array, and the recorded scenario's hash is pinned in a test (it is
+now `df8bfb09...`; the decisions did not change). `scripts/stage_hashes.py` prints per-stage hashes to
+compare two machines if this ever breaks again. What this does not claim: other libm functions
+(`sin`, `cos`) are used in the sim and agree on these two glibc versions, not by contract; a third
+environment is checked by the pinned hash failing, not before.
 
 ## Risks
 

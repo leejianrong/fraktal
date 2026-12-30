@@ -16,9 +16,10 @@ from fraktal.procedural import generate_world
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
-# The hash on the machine that recorded it (the recording's README). Another machine may differ:
-# CI's CPU and library versions gave another one, so what is asserted is agreement within a machine.
-RECORDED_HASH = "46c2265b15d0289e789adc6fb543f1c3e7a87cdbfeb2f60a185248a183fa427d"
+# The run's hash. It is the same on every machine (FRK-209: the C library's hypot and atan2 used to
+# differ in the last bit between glibc versions, which gave CI another hash; detmath fixed that).
+# It changes when the sim's rules change: then rerun the scenario and update it with the plan doc.
+RECORDED_HASH = "df8bfb09a17419faa7d5dda00da4d1309090fb0454cf62006cb257805efd898e"
 
 
 def test_the_recorded_scenario_reproduces_the_recorded_run_and_a_live_session_uses_it(
@@ -42,8 +43,7 @@ def test_the_recorded_scenario_reproduces_the_recorded_run_and_a_live_session_us
     assert [{k: json.loads(x)[k] for k in keep} for x in played.splitlines()] == [
         {k: json.loads(x)[k] for k in keep} for x in recorded.splitlines()
     ]
-    if data["sim_sha256"] != RECORDED_HASH:
-        print("note: this machine's hash differs from the recorded one", data["sim_sha256"])
+    assert data["sim_sha256"] == RECORDED_HASH
 
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))

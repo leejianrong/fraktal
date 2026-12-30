@@ -21,8 +21,10 @@ and temperature 0 is not a guarantee).
    on how many agents exist, or on whether a run was stopped and resumed. Python-side code that needs a stream
    (scenario setup) uses `substream(seed, f"sim.{purpose}")` as ADR-0003 says.
 2. **Order.** Agents are stored sorted by stable ID; neighbour search visits cells and agents in sorted order;
-   a step runs on one thread with no `fastmath`. Guarantee: byte-identical on one environment, tolerance
-   across machines, the same limit ADR-0003 states for rasters.
+   a step runs on one thread with no `fastmath`. Guarantee: byte-identical on one environment; the sim state is also
+   bit-identical across machines now that `hypot` and `atan2` come from exact operations
+   (`kernels/detmath.py`, FRK-209: the C library's last bit differed between glibc versions), checked by
+   a pinned scenario hash on CI. Rasters keep the ADR-0003 limit.
 3. **Time.** The sim clock is the tick count. Wall-clock time paces a live session but never enters state.
 4. **Commands.** Live input (a player's controls, a spawn, a trigger) is stamped with the tick it takes
    effect on and appended to `commands.jsonl`. The server picks that tick (current tick plus a fixed lead);
