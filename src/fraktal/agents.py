@@ -30,6 +30,7 @@ from shapely.ops import substring
 
 from fraktal.ids import substream
 from fraktal.kernels import flight, traffic
+from fraktal.kernels.detmath import atan2, hypot
 
 DRIVE_SIDES = ("left", "right")
 GRID_M = 1.0  # routes are sampled every metre
@@ -68,7 +69,7 @@ class Edge:
 
     @property
     def length(self) -> float:
-        return float(np.hypot(*np.diff(self.coords, axis=0).T).sum())
+        return float(hypot(*np.diff(self.coords, axis=0).T).sum())
 
 
 @dataclass
@@ -278,7 +279,7 @@ def build_graph(
         for dx in (-1, 0, 1):
             for dy in (-1, 0, 1):
                 for k in cells.get((cx + dx, cy + dy), []):
-                    if math.hypot(nodes[k][0] - x, nodes[k][1] - y) <= config.snap_m:
+                    if hypot(nodes[k][0] - x, nodes[k][1] - y) <= config.snap_m:
                         return k
         nodes.append((x, y))
         cells.setdefault((cx, cy), []).append(len(nodes) - 1)
@@ -320,7 +321,7 @@ def _offset(xy: np.ndarray[Any, Any], distance: float) -> np.ndarray[Any, Any]:
         out = np.asarray(max(parts, key=lambda p: p.length).coords, dtype="float64")
     except Exception:  # noqa: BLE001 - a degenerate piece keeps its centre line
         return np.asarray(xy)
-    if np.hypot(*(out[0] - xy[0])) > np.hypot(*(out[-1] - xy[0])):
+    if hypot(*(out[0] - xy[0])) > hypot(*(out[-1] - xy[0])):
         out = out[::-1]  # the offset came out reversed
     return out
 
@@ -343,7 +344,7 @@ def _densify(points: np.ndarray[Any, Any], step_m: float) -> np.ndarray[Any, Any
     """The polyline with a point at least every ``step_m`` metres (its corners are kept)."""
     out = [points[:1]]
     for a, b in zip(points[:-1], points[1:], strict=True):
-        n = max(1, int(math.ceil(float(np.hypot(*(b - a))) / step_m)))
+        n = max(1, int(math.ceil(float(hypot(*(b - a))) / step_m)))
         out.append(a + (b - a) * (np.arange(1, n + 1) / n)[:, None])
     return np.vstack(out)
 
@@ -408,16 +409,16 @@ def _path(
     )
     if leave_m > 0:  # the road goes on past the tile edge: carry straight on
         away = raw[-1] - raw[-2]
-        raw = np.vstack([raw, raw[-1] + away / np.hypot(*away) * leave_m])
+        raw = np.vstack([raw, raw[-1] + away / hypot(*away) * leave_m])
         limit_at_vertex = np.append(limit_at_vertex, limit_at_vertex[-1])
         rank_at_vertex = np.append(rank_at_vertex, rank_at_vertex[-1])
-    seg = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(raw, axis=0).T))])
+    seg = np.concatenate([[0.0], np.cumsum(hypot(*np.diff(raw, axis=0).T))])
     smooth = _chaikin(raw, 3)
-    seg_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(smooth, axis=0).T))])
+    seg_s = np.concatenate([[0.0], np.cumsum(hypot(*np.diff(smooth, axis=0).T))])
     s = np.arange(0.0, seg_s[-1], GRID_M)
     xy = np.stack([np.interp(s, seg_s, smooth[:, k]) for k in range(2)], axis=1)
     d = np.gradient(xy, axis=0)
-    heading = np.unwrap(np.arctan2(d[:, 1], d[:, 0]))
+    heading = np.unwrap(atan2(d[:, 1], d[:, 0]))
     window = 3
     turn = np.abs(heading[window:] - heading[:-window]) / (window * GRID_M)
     kappa = np.concatenate([turn, np.full(window, turn[-1] if len(turn) else 0.0)])
@@ -500,12 +501,12 @@ def simulate_people(
                 raw = raw[clear]
         if leaves:
             away = raw[-1] - raw[-2]
-            raw = np.vstack([raw, raw[-1] + away / np.hypot(*away) * reach])
+            raw = np.vstack([raw, raw[-1] + away / hypot(*away) * reach])
         smooth = _chaikin(raw, 3)
-        seg_s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(smooth, axis=0).T))])
+        seg_s = np.concatenate([[0.0], np.cumsum(hypot(*np.diff(smooth, axis=0).T))])
         s = np.arange(0.0, seg_s[-1], GRID_M)
         xy = np.stack([np.interp(s, seg_s, smooth[:, c]) for c in range(2)], axis=1)
-        heading = np.unwrap(np.arctan2(*np.gradient(xy, axis=0).T[::-1]))
+        heading = np.unwrap(atan2(*np.gradient(xy, axis=0).T[::-1]))
         pace = config.walk_speed_mps * (1.0 + config.speed_spread * float(rng.uniform(-1.0, 1.0)))
         walkers.append(
             (_Path(s, xy, heading, np.zeros(0), np.zeros(0)), pace, min(along, s[-1] - 1.0))
@@ -559,7 +560,7 @@ def keep_clear_of(
             break
         centre = posts[idx[hit], :2]
         away = pts[hit] - centre
-        norm = np.hypot(away[:, 0], away[:, 1])
+        norm = hypot(away[:, 0], away[:, 1])
         on_centre = norm < 1e-6  # exactly on the post: any way out will do
         away[on_centre] = (1.0, 0.0)
         norm[on_centre] = 1.0
@@ -609,9 +610,9 @@ def simulate_drones(
         length = 0.0
         while length < reach and len(pts) < 12:
             nxt = rng.uniform(lo, hi, 2)
-            if float(np.hypot(*(nxt - pts[-1]))) < 30.0:
+            if float(hypot(*(nxt - pts[-1]))) < 30.0:
                 continue
-            length += float(np.hypot(*(nxt - pts[-1])))
+            length += float(hypot(*(nxt - pts[-1])))
             pts.append(nxt)
         if len(pts) < 2:  # the tile is too small for a leg of 30 m
             raise AgentError("the tile is too small for drone routes")

@@ -35,6 +35,7 @@ import numpy as np
 
 from fraktal import walknet
 from fraktal.agents import SIM_DT, AgentError
+from fraktal.kernels.detmath import atan2, hypot
 from fraktal.sim import MAX_WAIT_S, World
 
 ACTIONS = ("continue", "wait", "go_to", "speed_pref", "say", "note")
@@ -182,7 +183,7 @@ def check_action(world: World, agent: str, action: Action) -> None:
 
 def _bearing(dx: float, dy: float, heading: float) -> float:
     """Degrees from the way ``heading`` points to the direction ``(dx, dy)``; left is positive."""
-    return round((math.degrees(math.atan2(dy, dx) - heading) + 180.0) % 360.0 - 180.0, 0)
+    return round((math.degrees(atan2(dy, dx) - heading) + 180.0) % 360.0 - 180.0, 0)
 
 
 def observe(world: World, agent: str, memory: str = "") -> dict[str, Any]:
@@ -203,7 +204,7 @@ def observe(world: World, agent: str, memory: str = "") -> dict[str, Any]:
 
     def consider(what: str, ids: Sequence[str], snap: dict[str, Any], skip: int = -1) -> None:
         dx, dy = snap["x"] - px, snap["y"] - py
-        dist = np.hypot(dx, dy)
+        dist = hypot(dx, dy)
         for k in np.flatnonzero(dist <= NEAR_M):
             if what == "person" and int(k) == skip:
                 continue
@@ -221,7 +222,7 @@ def observe(world: World, agent: str, memory: str = "") -> dict[str, Any]:
     nearby = [e for _, e in sorted(others, key=lambda t: (t[0], t[1]["id"]))[:NEAR_K]]
     closures = []
     for bx, by in world.barriers[:, :2]:
-        dist = math.hypot(bx - px, by - py)
+        dist = hypot(bx - px, by - py)
         if dist <= CLOSURE_M:
             closures.append(
                 {"dist_m": round(dist, 1), "bearing_deg": _bearing(bx - px, by - py, heading)}

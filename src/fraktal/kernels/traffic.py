@@ -13,6 +13,8 @@ from typing import Any
 
 import numpy as np
 
+from fraktal.kernels.detmath import hypot
+
 
 def braking_profile(cap: np.ndarray[Any, Any], ds: float, brake: float) -> np.ndarray[Any, Any]:
     """The fastest speed at each grid point that still lets the car brake (at ``brake``) in time."""
@@ -137,14 +139,14 @@ def simulate_interacting(
         rel = vel[None, :, :] - vel[:, None, :]
         speed2 = np.einsum("ijk,ijk->ij", rel, rel) + 1e-9
         tca = np.clip(-np.einsum("ijk,ijk->ij", d, rel) / speed2, 0.0, conflict_time)
-        closest = np.hypot(*(d + rel * tca[:, :, None]).transpose(2, 0, 1))
+        closest = hypot(*(d + rel * tca[:, :, None]).transpose(2, 0, 1))
         crossing = (cosine > -0.87) & ~in_lane & (closest < conflict_radius) & (along > -1.0)
         mine, theirs = rank[rows, cell], rank[rows, cell][None, :]
         wins = (theirs > mine[:, None]) | ((theirs == mine[:, None]) & higher)
         yield_to = crossing & wins & (waited < patience)[:, None]  # no one waits for ever
         np.fill_diagonal(yield_to, False)
         gap_cross = np.where(
-            yield_to, np.hypot(d[:, :, 0], d[:, :, 1]) - conflict_radius - stop_margin, np.inf
+            yield_to, hypot(d[:, :, 0], d[:, :, 1]) - conflict_radius - stop_margin, np.inf
         )
         lead_v = np.where(yield_to & (gap_cross < gap), 0.0, lead_v)
         gap = np.minimum(gap, gap_cross)
