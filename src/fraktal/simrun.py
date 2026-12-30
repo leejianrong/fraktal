@@ -29,6 +29,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from fraktal.agents import SIM_DT, Graph, Tracks, TrafficConfig
+from fraktal.kernels.detmath import atan2, hypot
 from fraktal.log import emit
 from fraktal.markings import Zebra
 from fraktal.mind import Decision, apply_action
@@ -165,7 +166,7 @@ def avatar_path(
     if len(points) < 2 or not 0.0 < speed_mps < 100.0:
         raise RunError("a scripted avatar needs two points and a speed from 0 to 100 m/s")
     pts = np.asarray(points, dtype="float64")
-    legs = np.hypot(*np.diff(pts, axis=0).T)
+    legs = hypot(*np.diff(pts, axis=0).T)
     if not (legs > 0.0).all():
         raise RunError("a scripted avatar's points must all differ from the one before")
     at = np.concatenate([[0.0], np.cumsum(legs)])
@@ -178,7 +179,7 @@ def avatar_path(
         k = int(np.searchsorted(at, d, side="right")) - 1
         w = (d - at[k]) / legs[k]
         p = pts[k] + (pts[k + 1] - pts[k]) * w
-        heading = float(np.arctan2(*(pts[k + 1] - pts[k])[::-1]))
+        heading = float(atan2(*(pts[k + 1] - pts[k])[::-1]))
         out.append(
             Command(tick, "avatar", AVATAR, pose=(float(p[0]), float(p[1]), heading, speed_mps))
         )

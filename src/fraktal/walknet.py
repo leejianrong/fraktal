@@ -20,6 +20,7 @@ from shapely.geometry import LineString, Point
 from shapely.ops import substring
 
 from fraktal.agents import Graph, verge
+from fraktal.kernels.detmath import atan2, hypot
 from fraktal.markings import Zebra
 
 STEP_M = 1.0
@@ -49,7 +50,7 @@ class WalkNet:
 
     def nearest_node(self, x: float, y: float) -> tuple[int, float]:
         """The node closest to ``(x, y)`` and its distance in metres (ties: the lower index)."""
-        d = np.hypot(self.node_xy[:, 0] - x, self.node_xy[:, 1] - y)
+        d = hypot(self.node_xy[:, 0] - x, self.node_xy[:, 1] - y)
         k = int(np.argmin(d))
         return k, float(d[k])
 
@@ -115,7 +116,7 @@ def build(graph: Graph, crossings: list[Zebra], verge_m: float = 1.2) -> WalkNet
                 ahead = line.interpolate(min(s + 0.5, line.length))
                 behind = line.interpolate(max(s - 0.5, 0.0))
                 tan = np.array([ahead.x - behind.x, ahead.y - behind.y])
-                if abs(float(tan @ [z.tx, z.ty])) > 0.9 * float(np.hypot(*tan)):
+                if abs(float(tan @ [z.tx, z.ty])) > 0.9 * float(hypot(*tan)):
                     best, where = d, e
         if where >= 0:
             on_edge.setdefault(where, []).append((centre[where].project(p), k))
@@ -181,7 +182,7 @@ def _trims(graph: Graph, verge_m: float) -> dict[tuple[int, int], float]:
 def _heading(graph: Graph, half: int) -> float:
     xy = graph.edges[half >> 1].coords
     xy = xy if half % 2 == 0 else xy[::-1]
-    return float(np.arctan2(xy[1, 1] - xy[0, 1], xy[1, 0] - xy[0, 0]))
+    return float(atan2(xy[1, 1] - xy[0, 1], xy[1, 0] - xy[0, 0]))
 
 
 def _corners(graph: Graph, b: _Builder, end_node: dict[tuple[int, int, int], int]) -> None:

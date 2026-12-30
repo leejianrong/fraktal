@@ -33,6 +33,7 @@ from fraktal.agents import (
 )
 from fraktal.ids import substream
 from fraktal.kernels import simrng, simstep, traffic, walkstep
+from fraktal.kernels.detmath import atan2, hypot
 from fraktal.kernels.simrng import PURPOSE_GROUP, PURPOSE_GROUP_SIZE, PURPOSE_PATIENCE
 from fraktal.markings import Zebra
 
@@ -405,7 +406,7 @@ class World:
             length2 = np.maximum((d * d).sum(axis=1), 1e-12)
             w = np.clip(((x - a[:, 0]) * d[:, 0] + (y - a[:, 1]) * d[:, 1]) / length2, 0.0, 1.0)
             p = a + d * w[:, None]
-            dist = np.hypot(p[:, 0] - x, p[:, 1] - y)
+            dist = hypot(p[:, 0] - x, p[:, 1] - y)
             k = int(np.argmin(dist))
             if best is None or dist[k] < best[0]:
                 t = d[k] / np.sqrt(length2[k])
@@ -442,7 +443,7 @@ class World:
         here = int(self.net.arc_to[self.p_arc[self._leader(group)]])
         reach = np.flatnonzero(np.isfinite(self.net.distances_to(here)))
         xy = self.net.node_xy[reach]
-        node = reach[int(np.argmin(np.hypot(xy[:, 0] - x, xy[:, 1] - y)))]
+        node = reach[int(np.argmin(hypot(xy[:, 0] - x, xy[:, 1] - y)))]
         return float(self.net.node_xy[node][0]), float(self.net.node_xy[node][1])
 
     def check_closure_point(self, x: float, y: float) -> None:
@@ -482,7 +483,7 @@ class World:
         at, away, width = self._nearest_road(x, y)
         if away > MAX_CLOSE_M:
             raise AgentError(f"no road within {MAX_CLOSE_M:g} m of ({x:g}, {y:g})")
-        if len(self.barriers) and np.hypot(*(self.barriers[:, :2] - at[:2]).T).min() < 2.0:
+        if len(self.barriers) and hypot(*(self.barriers[:, :2] - at[:2]).T).min() < 2.0:
             raise AgentError(f"the road near ({x:g}, {y:g}) is already closed")
         row = np.array([[at[0], at[1], at[2], at[3], width / 2.0 + 0.5, 0.0]])
         self.barriers = np.vstack([self.barriers, row])
@@ -493,7 +494,7 @@ class World:
             raise AgentError("a closure point must be finite")
         if not len(self.barriers):
             raise AgentError("no road is closed")
-        d = np.hypot(self.barriers[:, 0] - x, self.barriers[:, 1] - y)
+        d = hypot(self.barriers[:, 0] - x, self.barriers[:, 1] - y)
         k = int(np.argmin(d))
         if d[k] > MAX_CLOSE_M:
             raise AgentError(f"no closure within {MAX_CLOSE_M:g} m of ({x:g}, {y:g})")
@@ -513,7 +514,7 @@ class World:
         w = (at - k)[:, None]
         a, b = net.pts[first + k], net.pts[first + k + 1]
         xy = a * (1 - w) + b * w
-        head = np.arctan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0])
+        head = atan2(b[:, 1] - a[:, 1], b[:, 0] - a[:, 0])
         lead = np.where(self.p_lead >= 0, self.p_lead, np.arange(n))  # a member goes as they go
         halted = (self.p_stop[lead] > 0.0) | (self.p_next[lead] >= 0) | (self.p_goal[lead] == -2)
         speed = np.where(halted, 0.0, self.p_pace)

@@ -19,6 +19,12 @@ from numba import njit
 
 
 @njit(cache=True)
+def _hypot(x: float, y: float) -> float:
+    """``sqrt(x*x + y*y)``, not the C library's ``hypot``, whose last bit varies (see detmath)."""
+    return float(np.sqrt(x * x + y * y))
+
+
+@njit(cache=True)
 def _positions(
     s: np.ndarray[Any, Any],
     off: np.ndarray[Any, Any],
@@ -163,11 +169,11 @@ def _step(  # noqa: PLR0913, PLR0915
                         rvy = fy[j] * speed[j] - fy[i] * v[i]
                         speed2 = rvx * rvx + rvy * rvy + 1e-9
                         tca = min(max(-(dx * rvx + dy * rvy) / speed2, 0.0), conflict_time)
-                        closest = np.hypot(dx + rvx * tca, dy + rvy * tca)
+                        closest = _hypot(dx + rvx * tca, dy + rvy * tca)
                         if cosine > -0.87 and closest < conflict_radius and along > -1.0:
                             wins = rank[j] > rank[i] or (rank[j] == rank[i] and j < i)
                             if wins and waited[i] < patience[i]:
-                                gap_cross = np.hypot(dx, dy) - conflict_radius - stop_margin
+                                gap_cross = _hypot(dx, dy) - conflict_radius - stop_margin
                                 if gap_cross < gap:
                                     gap = gap_cross
                                     lead_v = 0.0
