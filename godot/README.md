@@ -38,6 +38,23 @@ figures as the Blender scene (`godot/shapes/agent_shapes.json`, written by `scri
 `blender_scene.py`), interpolated between samples. The simulation covers the whole world, so cars that are off the tile
 are hidden until they drive back in. This is a replay, not a live simulation: at the end of the loop every agent shrinks to nothing and grows back over a second and a half, rather than all of them jumping. People walk on the pavement (a 1.8 m strip beyond the kerb; Manila-Quezon and Nairobi, 1.5 m in Khartoum), cross a road only at a junction, and go round poles, trunks and parked cars. Cars and people are solid: you stop at them, but they do not react to you. The fine road and pavement wear (patches, stains, cracks) is left out of the viewer; it is for the Blender render. `--no-agents` skips them.
 
+## 3d. Record a clip (offscreen, no interaction)
+
+Godot's own movie writer renders every frame at a fixed rate, so the clip does not depend on how fast the
+machine is. Bake a run into the tile (`fraktal sim-bake WORLD RUN --out SCENE --fps 12` writes `agents.json` and
+`people.json`), then:
+
+```bash
+godot --path godot --rendering-driver opengl3 --resolution 1280x720 --write-movie clip.avi --fixed-fps 30 \
+  --quit-after 900 -- --scene SCENE --mode drone --nohud --t0 30 \
+  --cam 31,290,28,-1.57,-0.6 --cam-to 31,150,20,-1.57,-0.65 --cam-s 30
+ffmpeg -i clip.avi -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart clip.mp4
+```
+
+`--cam` and `--cam-to` are `x,y,z,heading,pitch` in tile coordinates; the camera glides between them over `--cam-s`
+seconds of replay, starting `--t0` seconds into the run. On an Intel UHD 630 a 720p clip renders at about 0.9x real
+time. The procedural tiles are tree-lined and small, so pick the camera by looking at a few stills first.
+
 ## 3. Run
 
 The first time, once per checkout, build Godot's script cache (without it `class_name` scripts are not

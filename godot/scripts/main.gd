@@ -84,6 +84,9 @@ func _ready() -> void:
 	_environment()
 	_camera_and_hud()
 	_set_mode(String(args.get("mode", "car")))
+	clock = float(args.get("t0", 0.0))  # start the replay part way in (clips)
+	if args.has("nohud"):
+		hud.visible = false
 	if args.has("bench"):
 		args["autodrive"] = true
 
@@ -307,8 +310,18 @@ func _first_person(at: Vector3, heading: float, pitch: float) -> void:
 
 func _follow(weight: float) -> void:
 	if args.has("cam"):  # a fixed camera for screenshots: x,y,z,heading,pitch in tile coordinates
-		var c := String(args["cam"]).split(",")
-		_first_person(Vector3(float(c[0]), float(c[2]), -float(c[1])), float(c[3]), float(c[4]))
+		var c := PackedFloat64Array()
+		for v in String(args["cam"]).split(","):
+			c.append(float(v))
+		if args.has("cam-to"):  # glide to this pose over cam-s seconds of replay time (clips)
+			var to := PackedFloat64Array()
+			for v in String(args["cam-to"]).split(","):
+				to.append(float(v))
+			var u := clampf((clock - float(args.get("t0", 0.0))) / float(args.get("cam-s", 10.0)), 0.0, 1.0)
+			u = u * u * (3.0 - 2.0 * u)
+			for i in range(5):
+				c[i] = lerpf(c[i], to[i], u)
+		_first_person(Vector3(c[0], c[2], -c[1]), c[3], c[4])
 		return
 	if mode == "person":
 		_first_person(walker.eye(tile), walker.heading, walker.pitch)
