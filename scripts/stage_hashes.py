@@ -33,6 +33,12 @@ def main() -> None:
     out["crossings"] = simrun.crossings_sha256(crossings)[:16]
     w = sim.World(graph, spec.seed, config, crossings)
     out["tick0"] = w.sim_sha256[:16]
+    arrays: dict[int, dict[str, str]] = {}
+    while w.tick < 10:
+        w.step()
+        names = ["s", "v", "waited", "factor", "avatar", "barriers", *sim.PEOPLE_STATE]
+        arrays[w.tick] = {n: hashlib.sha256(getattr(w, n).tobytes()).hexdigest()[:8] for n in names}
+    out["arrays"] = arrays
     steps = {}
     for target in (1, 10, 50, 100, 300, 600, 1200):
         while w.tick < target:
